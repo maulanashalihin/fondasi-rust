@@ -1,0 +1,8 @@
+<h1 class="text-xl font-bold">reset password</h1>
+{% if err != "" %}<p class="mt-2 border border-red-300 bg-red-50 text-red-800 p-3">{{ err }}</p>{% endif %}
+<form method="POST" action="/reset" class="mt-4 flex flex-col gap-2 max-w-sm">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"/>
+<input type="hidden" name="token" value="{{ token }}"/>
+<label class="text-sm">new password (min 8)<input class="border p-2 w-full" name="password" type="password" required/></label>
+<button class="bg-black text-white p-2">update password</button>
+</form>

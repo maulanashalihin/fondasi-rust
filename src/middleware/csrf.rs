@@ -68,7 +68,7 @@ pub fn current(req: &Request) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Router, routing::{get, post}};
+    use axum::{Router, routing::get};
     use tower::ServiceExt;
 
     fn app(enforce: bool) -> Router {

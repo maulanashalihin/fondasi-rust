@@ -1,0 +1,5 @@
+<h1 class="text-2xl font-bold">fondasi starter</h1>
+<p class="mt-2 text-gray-600">axum + SQLite + askama + argon2id</p>
+{% match user %}{% when Some with (email) %}<p class="mt-4">Logged in as {{ email }} — <a class="underline" href="/todos">open todos</a></p>
+<form method="POST" action="/logout" class="mt-2"><input type="hidden" name="csrf_token" value="{{ csrf }}"/><button class="border px-3 py-1">logout</button></form>
+{% when None %}<p class="mt-4"><a class="underline" href="/login">login</a> / <a class="underline" href="/register">register</a></p>{% endmatch %}

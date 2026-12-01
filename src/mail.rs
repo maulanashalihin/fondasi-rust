@@ -260,8 +260,8 @@ mod tests {
                 line.clear();
                 r.read_line(&mut line).unwrap();
                 let t = line.trim().to_lowercase();
-                if t.starts_with("content-length:") {
-                    len = t["content-length:".len()..].trim().parse().unwrap_or(0);
+                if let Some(v) = t.strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
                 }
                 if line == "\r\n" {
                     break;

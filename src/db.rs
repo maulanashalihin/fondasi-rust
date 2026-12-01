@@ -43,10 +43,11 @@ pub fn migrate(pool: &Pool) {
 
 /// Run a blocking DB closure on tokio's blocking pool. Never call rusqlite
 /// directly on an async worker (would stall the reactor).
-pub async fn blocking<F, T>(pool: &Pool, f: F) -> Result<T, String>
+pub async fn blocking<F, T, E>(pool: &Pool, f: F) -> Result<T, String>
 where
-    F: FnOnce(&rusqlite::Connection) -> rusqlite::Result<T> + Send + 'static,
+    F: FnOnce(&rusqlite::Connection) -> Result<T, E> + Send + 'static,
     T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
 {
     let pool = pool.clone();
     tokio::task::spawn_blocking(move || {

@@ -1,9 +1,10 @@
-use axum::{extract::{Request, State}, http::StatusCode, middleware::Next, response::Response};
+use axum::{extract::{Request, State}, middleware::Next, response::Response};
 
 use crate::{auth::token, cookies, db};
 
 #[derive(Clone, Debug)]
 pub struct User {
+    #[allow(dead_code)]
     pub id: i64,
     pub email: String,
 }
@@ -14,16 +15,22 @@ pub async fn load_user(State(pool): State<db::Pool>, mut req: Request, next: Nex
     if let Some(raw) = cookies::get(req.headers(), token::SESSION_COOKIE) {
         let hash = token::hash_token(&raw);
         let pool2 = pool.clone();
-        let hash2 = hash.clone();
-        if let Ok(row) = db::blocking(&pool2, move |c| db::sessions::user_by_token(c, &hash2)).await {
-            if let Some(u) = row {
-                if db::sessions::is_expired(u.expires_at) {
+        if let Ok(row) = db::blocking(&pool2, {
+            let h = hash.clone();
+            move |c| db::sessions::user_by_token(c, &h)
+        })
+        .await
+        {
+            match row {
+                Some(u) if db::sessions::is_expired(u.expires_at) => {
                     let pool3 = pool.clone();
-                    let h2 = hash.clone();
-                    let _ = db::blocking(&pool3, move |c| db::sessions::delete(c, &h2)).await;
-                } else {
+                    let h = hash.clone();
+                    let _ = db::blocking(&pool3, move |c| db::sessions::delete(c, &h)).await;
+                }
+                Some(u) => {
                     req.extensions_mut().insert(User { id: u.id, email: u.email });
                 }
+                None => {}
             }
         }
     }
@@ -88,6 +95,5 @@ mod tests {
             c.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
         }).await.unwrap();
         assert_eq!(left, 0);
-        let _ = StatusCode::OK;
     }
 }

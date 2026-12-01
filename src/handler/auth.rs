@@ -1,0 +1,524 @@
+use std::collections::HashMap;
+
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse},
+    routing::{get, post},
+};
+use serde::Deserialize;
+
+use super::{AppState, Ctx};
+use crate::{auth, db, middleware as mw, templates};
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/register", get(register_page).post(register_post))
+        .route("/login", get(login_page).post(login_post))
+        .route("/logout", post(logout))
+        .route("/forgot", get(forgot_page).post(forgot_post))
+        .route("/reset", get(reset_page).post(reset_post))
+        .route("/verify", get(verify))
+        .route("/verify-resend", get(verify_resend_page).post(verify_resend_post))
+}
+
+type Resp = (StatusCode, HeaderMap, String);
+
+fn redirect(loc: &str, mut headers: HeaderMap) -> Resp {
+    headers.insert(header::LOCATION, loc.parse().unwrap());
+    (StatusCode::SEE_OTHER, headers, String::new())
+}
+
+fn page(title: &'static str, desc: &'static str, ctx: &Ctx, body: String) -> axum::response::Response {
+    let ctx = templates::Ctx {
+        title,
+        desc,
+        user: ctx.user.as_ref().map(|u| u.email.clone()),
+        csrf: ctx.csrf.clone(),
+        flash: ctx.flash.clone(),
+    };
+    Html(templates::page(&ctx, body)).into_response()
+}
+
+fn set_session(headers: &mut HeaderMap, raw: &str, cfg: &crate::config::Config, req_headers: &HeaderMap) {
+    // Secure hanya bila prod + benar-benar TLS (langsung atau via proxy
+    // X-Forwarded-Proto) — cookie Secure di HTTP polos tidak pernah kembali.
+    let secure = cfg.env == "prod"
+        && req_headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
+    let mut c = format!("{SESSION_COOKIE}={raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000");
+    if secure {
+        c.push_str("; Secure");
+    }
+    headers.append(header::SET_COOKIE, c.parse().unwrap());
+}
+
+use crate::auth::token::SESSION_COOKIE;
+
+fn clear_session(headers: &mut HeaderMap) {
+    headers.append(
+        header::SET_COOKIE,
+        format!("{SESSION_COOKIE}=; Path=/; Max-Age=0").parse().unwrap(),
+    );
+}
+
+fn logged_in(ctx: &Ctx) -> bool {
+    ctx.user.is_some()
+}
+
+// --- register ---
+async fn register_page(req: Request) -> axum::response::Response {
+    let ctx = Ctx::from_request(&req);
+    if logged_in(&ctx) {
+        let h = HeaderMap::new();
+        return redirect("/todos", h).into_response();
+    }
+    page("register", "", &ctx, templates::s(templates::RegisterT { err: String::new(), csrf: ctx.csrf.clone() }))
+}
+
+#[derive(Deserialize, Default)]
+struct RegisterForm {
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    password: String,
+}
+
+async fn register_post(
+    State(s): State<AppState>,
+    ctx: Ctx,
+    axum::Form(f): axum::Form<RegisterForm>,
+) -> Resp {
+    let mut headers = HeaderMap::new();
+    if f.email.is_empty() || f.password.len() < 8 {
+        let b = templates::s(templates::RegisterT { err: "email required + password min 8".into(), csrf: ctx.csrf.clone() });
+        return (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "register", ""), b));
+    }
+    let hash = match auth::password::hash(&f.password) {
+        Ok(h) => h,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, headers, "hash fail".into()),
+    };
+    let pool = s.pool.clone();
+    let email = f.email.clone();
+    let created: Result<i64, String> =
+        db::blocking(&pool, move |c| db::users::create(c, &email, &hash).map_err(|e| e.to_string())).await;
+    let uid = match created {
+        Ok(id) => id,
+        Err(_) => {
+            let b = templates::s(templates::RegisterT { err: "email already taken".into(), csrf: ctx.csrf.clone() });
+            return (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "register", ""), b));
+        }
+    };
+    if !s.cfg.require_email_verification {
+        let (raw, hash_tok) = auth::token::new_token();
+        let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
+        let pool2 = s.pool.clone();
+        let _ = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, uid, exp)).await;
+        set_session(&mut headers, &raw, &s.cfg, &ctx.headers);
+        mw::flash::set_flash(&mut headers, "success", "Welcome, you are registered!");
+        return redirect("/todos", headers);
+    }
+    let (raw, hash_tok) = auth::token::new_token();
+    let pool2 = s.pool.clone();
+    let _ = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+    let link = format!("{}/verify?token={raw}", s.cfg.base_url);
+    let html = format!("<p>Click the link below to verify your email (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
+    let _ = s.mail.send(&f.email, "Verify your fondasi account", &html, &link);
+    mw::flash::set_flash(&mut headers, "info", "Account created — check your email to verify it.");
+    redirect("/login", headers)
+}
+
+fn ctx_of(ctx: &Ctx, title: &'static str, desc: &'static str) -> templates::Ctx {
+    templates::Ctx {
+        title,
+        desc,
+        user: ctx.user.as_ref().map(|u| u.email.clone()),
+        csrf: ctx.csrf.clone(),
+        flash: ctx.flash.clone(),
+    }
+}
+
+// --- login ---
+async fn login_page(req: Request) -> axum::response::Response {
+    let ctx = Ctx::from_request(&req);
+    if logged_in(&ctx) {
+        let h = HeaderMap::new();
+        return redirect("/todos", h).into_response();
+    }
+    page("login", "", &ctx, templates::s(templates::LoginT { err: String::new(), csrf: ctx.csrf.clone() }))
+}
+
+#[derive(Deserialize, Default)]
+struct LoginForm {
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    password: String,
+}
+
+async fn login_post(
+    State(s): State<AppState>,
+    ctx: Ctx,
+    axum::Form(f): axum::Form<LoginForm>,
+) -> Resp {
+    let mut headers = HeaderMap::new();
+    let fail = |c: &Ctx, msg: &str| {
+        let b = templates::s(templates::LoginT { err: msg.into(), csrf: ctx.csrf.clone() });
+        (StatusCode::OK, HeaderMap::new(), templates::page(&ctx_of(c, "login", ""), b))
+    };
+    let pool = s.pool.clone();
+    let email = f.email.clone();
+    let row = db::blocking(&pool, move |c| {
+        db::users::by_email(c, &email).map_err(|e| e.to_string())
+    })
+    .await;
+    let u = match row {
+        Ok(Some(u)) if auth::password::verify(&u.password_hash, &f.password) => u,
+        _ => return fail(&ctx, "wrong email or password"),
+    };
+    if s.cfg.require_email_verification && !u.verified {
+        return fail(&ctx, "please verify your email first — check your inbox (dev: see server log)");
+    }
+    let (raw, hash_tok) = auth::token::new_token();
+    let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
+    let pool2 = s.pool.clone();
+    let _ = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, u.id, exp)).await;
+    set_session(&mut headers, &raw, &s.cfg, &ctx.headers);
+    redirect("/todos", headers)
+}
+
+async fn logout(State(s): State<AppState>, req: Request) -> Resp {
+    let mut headers = HeaderMap::new();
+    if let Some(raw) = crate::cookies::get(req.headers(), SESSION_COOKIE) {
+        let hash = auth::token::hash_token(&raw);
+        let pool = s.pool.clone();
+        let _ = db::blocking(&pool, move |c| db::sessions::delete(c, &hash)).await;
+    }
+    clear_session(&mut headers);
+    mw::flash::set_flash(&mut headers, "info", "Logged out.");
+    redirect("/", headers)
+}
+// --- forgot / reset ---
+async fn forgot_page(req: Request) -> axum::response::Response {
+    let ctx = Ctx::from_request(&req);
+    if logged_in(&ctx) {
+        return redirect("/todos", HeaderMap::new()).into_response();
+    }
+    page("forgot", "", &ctx, templates::s(templates::ForgotT { sent: false, csrf: ctx.csrf.clone() }))
+}
+
+#[derive(Deserialize, Default)]
+struct ForgotForm {
+    #[serde(default)]
+    email: String,
+}
+
+async fn forgot_post(
+    State(s): State<AppState>,
+    ctx: Ctx,
+    axum::Form(f): axum::Form<ForgotForm>,
+) -> Resp {
+    let headers = HeaderMap::new();
+    let pool = s.pool.clone();
+    let email = f.email.clone();
+    if let Ok(Some(u)) = db::blocking(&pool, move |c| {
+        db::users::by_email(c, &email).map_err(|e| e.to_string())
+    })
+    .await
+    {
+        let (raw, hash_tok) = auth::token::new_token();
+        let uid = u.id;
+        let pool2 = s.pool.clone();
+        let _ = db::blocking(&pool2, move |c| db::resets::create_reset(c, &hash_tok, uid)).await;
+        let link = format!("{}/reset?token={raw}", s.cfg.base_url);
+        let html = format!("<p>Click the link below to reset your password (valid for 1 hour):</p><p><a href=\"{link}\">{link}</a></p>");
+        let _ = s.mail.send(&f.email, "Reset your fondasi password", &html, &link);
+    }
+    let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
+    (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "forgot", ""), b))
+}
+
+async fn reset_page(axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>, req: Request) -> axum::response::Response {
+    let token = q.get("token").cloned().unwrap_or_default();
+    let ctx = Ctx::from_request(&req);
+    page("reset", "", &ctx, templates::s(templates::ResetT { err: String::new(), token, csrf: ctx.csrf.clone() }))
+}
+
+#[derive(Deserialize, Default)]
+struct ResetForm {
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    password: String,
+}
+
+async fn reset_post(
+    State(s): State<AppState>,
+    ctx: Ctx,
+    axum::Form(f): axum::Form<ResetForm>,
+) -> Resp {
+    let mut headers = HeaderMap::new();
+    let bad = |c: &Ctx, msg: &str| {
+        let b = templates::s(templates::ResetT { err: msg.into(), token: f.token.clone(), csrf: ctx.csrf.clone() });
+        (StatusCode::OK, HeaderMap::new(), templates::page(&ctx_of(c, "reset", ""), b))
+    };
+    if f.password.len() < 8 || f.token.is_empty() {
+        return bad(&ctx, "invalid token/password");
+    }
+    let pool = s.pool.clone();
+    let h = auth::token::hash_token(&f.token);
+    let row = db::blocking(&pool, move |c| db::resets::get_reset(c, &h).map_err(|e| e.to_string())).await;
+    let uid = match db::resets::valid(row.unwrap_or(None)) {
+        Some(uid) => uid,
+        None => return bad(&ctx, "token expired or already used"),
+    };
+    let hash = match auth::password::hash(&f.password) {
+        Ok(h) => h,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, headers, "hash fail".into()),
+    };
+    let pool2 = s.pool.clone();
+    let h2 = auth::token::hash_token(&f.token);
+    let _ = db::blocking(&pool2, move |c| {
+        db::users::update_password(c, uid, &hash)?;
+        db::resets::mark_reset_used(c, &h2)?;
+        db::sessions::delete_user(c, uid)?;
+        Ok::<_, rusqlite::Error>(())
+    })
+    .await;
+    mw::flash::set_flash(&mut headers, "success", "Password updated, please log in.");
+    redirect("/login", headers)
+}
+
+// --- email verification ---
+async fn verify(
+    State(s): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
+    req: Request,
+) -> Resp {
+    let ctx = Ctx::from_request(&req);
+    let mut headers = HeaderMap::new();
+    if !s.cfg.require_email_verification {
+        return redirect("/login", headers);
+    }
+    let raw = q.get("token").cloned().unwrap_or_default();
+    let bad = |_req: &Request| {
+        let b = templates::s(templates::VerifyT { err: "link expired or already used — request a new one below".into(), csrf: ctx.csrf.clone() });
+        (StatusCode::OK, HeaderMap::new(), templates::page(&ctx_of(&ctx, "verify", ""), b))
+    };
+    if raw.is_empty() {
+        let b = templates::s(templates::VerifyT { err: "missing token".into(), csrf: ctx.csrf.clone() });
+        return (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "verify", ""), b));
+    }
+    let pool = s.pool.clone();
+    let h = auth::token::hash_token(&raw);
+    let hq = h.clone();
+    let row = db::blocking(&pool, move |c| db::verifications::get_verification(c, &hq).map_err(|e| e.to_string())).await;
+    let uid = match db::resets::valid(row.unwrap_or(None)) {
+        Some(uid) => uid,
+        None => return bad(&req),
+    };
+    let pool2 = s.pool.clone();
+    let h2 = h.clone();
+    let _ = db::blocking(&pool2, move |c| {
+        db::users::mark_verified(c, uid)?;
+        db::verifications::mark_verification_used(c, &h2)?;
+        Ok::<_, rusqlite::Error>(())
+    })
+    .await;
+    mw::flash::set_flash(&mut headers, "success", "Email verified, please log in.");
+    redirect("/login", headers)
+}
+
+async fn verify_resend_page(State(s): State<AppState>, req: Request) -> axum::response::Response {
+    let ctx = Ctx::from_request(&req);
+    if !s.cfg.require_email_verification {
+        return redirect("/register", HeaderMap::new()).into_response();
+    }
+    if logged_in(&ctx) {
+        return redirect("/todos", HeaderMap::new()).into_response();
+    }
+    page("verify", "", &ctx, templates::s(templates::VerifyT { err: String::new(), csrf: ctx.csrf.clone() }))
+}
+
+async fn verify_resend_post(
+    State(s): State<AppState>,
+    ctx: Ctx,
+    axum::Form(f): axum::Form<ForgotForm>,
+) -> Resp {
+    let headers = HeaderMap::new();
+    if !s.cfg.require_email_verification {
+        return redirect("/", headers);
+    }
+    let pool = s.pool.clone();
+    let email = f.email.clone();
+    if let Ok(Some(u)) = db::blocking(&pool, move |c| {
+        db::users::by_email(c, &email).map_err(|e| e.to_string())
+    })
+    .await
+    {
+        if !u.verified {
+            let (raw, hash_tok) = auth::token::new_token();
+            let uid = u.id;
+            let pool2 = s.pool.clone();
+            let _ = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+            let link = format!("{}/verify?token={raw}", s.cfg.base_url);
+            let html = format!("<p>Click the link below to verify your fondasi account (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
+            let _ = s.mail.send(&f.email, "Verify your fondasi account", &html, &link);
+        }
+    }
+    let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
+    (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "verify", ""), b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use std::collections::HashMap;
+    use tower::ServiceExt;
+
+    struct Jar(HashMap<String, String>);
+
+    impl Jar {
+        fn cookies(&self) -> String {
+            self.0.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+        }
+        fn store(&mut self, headers: &HeaderMap) {
+            for v in headers.get_all(header::SET_COOKIE) {
+                if let Ok(s) = v.to_str() {
+                    let kv = s.split(';').next().unwrap_or("");
+                    if let Some((k, val)) = kv.split_once('=') {
+                        if s.contains("Max-Age=0") {
+                            self.0.remove(k);
+                        } else {
+                            self.0.insert(k.to_string(), val.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn req(app: &Router, method: &str, uri: &str, jar: &mut Jar, form: Option<&str>) -> (StatusCode, HeaderMap, String) {
+        let mut b = Request::builder().uri(uri).method(method);
+        if !jar.0.is_empty() {
+            b = b.header(header::COOKIE, jar.cookies());
+        }
+        let body = if let Some(f) = form {
+            b = b.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            Body::from(f.to_string())
+        } else {
+            Body::empty()
+        };
+        let resp = app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        jar.store(&headers);
+        let bytes = axum::body::to_bytes(resp.into_body(), 256 * 1024).await.unwrap();
+        (status, headers, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    fn test_app(verify: bool) -> (Router, AppState, tempfile::TempDir) {
+        let (state, tmp) = AppState::test_with(verify);
+        let app = super::super::router(state.clone());
+        (app, state, tmp)
+    }
+
+    #[tokio::test]
+    async fn auth_flow() {
+        let (app, state, _tmp) = test_app(true);
+        let mut jar = Jar(HashMap::new());
+        // register -> unverified
+        let (s, h, _) = req(&app, "POST", "/register", &mut jar, Some("email=a%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/login");
+        // login diblokir sebelum verifikasi
+        let (s, _, b) = req(&app, "POST", "/login", &mut jar, Some("email=a%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("verify your email"), "{b}");
+        // verify -> login ok (token buat sendiri + insert langsung)
+        let (raw2, hash2) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email='a@t.id'", [], |r| r.get(0))?;
+            crate::db::resets::create_verification(c, &hash2, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        }).await.unwrap();
+        let (s, _, _) = req(&app, "GET", &format!("/verify?token={raw2}"), &mut jar, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, h, _) = req(&app, "POST", "/login", &mut jar, Some("email=a%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/todos");
+        // password salah
+        let (s, _, b) = req(&app, "POST", "/login", &mut Jar(HashMap::new()), Some("email=a%40t.id&password=salahpass")).await;
+        assert!(s == StatusCode::OK && b.contains("wrong email"), "{b}");
+        // forgot selalu sukses (termasuk email asing)
+        let (s, _, _) = req(&app, "POST", "/forgot", &mut jar, Some("email=ghost%40t.id")).await;
+        assert_eq!(s, StatusCode::OK);
+        // reset invalid
+        let (s, _, b) = req(&app, "POST", "/reset", &mut jar, Some("token=nope&password=barupass123")).await;
+        assert!(s == StatusCode::OK && b.contains("expired"), "{b}");
+        // reset valid -> login password baru
+        let (raw3, hash3) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email='a@t.id'", [], |r| r.get(0))?;
+            crate::db::resets::create_reset(c, &hash3, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        }).await.unwrap();
+        let (s, _, _) = req(&app, "POST", "/reset", &mut jar, Some(&format!("token={raw3}&password=newpass123"))).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, _, _) = req(&app, "POST", "/login", &mut Jar(HashMap::new()), Some("email=a%40t.id&password=newpass123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        // validasi
+        let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=&password=short")).await;
+        assert!(s == StatusCode::OK && b.contains("email required"), "{b}");
+        // logout tanpa cookie tetap 303
+        let (s, _, _) = req(&app, "POST", "/logout", &mut Jar(HashMap::new()), None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        // verify tanpa token
+        let (s, _, b) = req(&app, "GET", "/verify", &mut Jar(HashMap::new()), None).await;
+        assert!(s == StatusCode::OK && b.contains("missing token"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn verify_disabled_auto_login() {
+        let (app, _state, _tmp) = test_app(false);
+        let mut jar = Jar(HashMap::new());
+        let (s, h, _) = req(&app, "POST", "/register", &mut jar, Some("email=p%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/todos");
+        assert!(jar.0.contains_key("fondasi_session"));
+        let (s, _, _) = req(&app, "GET", "/verify?token=x", &mut Jar(HashMap::new()), None).await;
+        assert!(s == StatusCode::SEE_OTHER || s == StatusCode::FOUND);
+    }
+
+    #[tokio::test]
+    async fn prod_csrf() {
+        let (mut state, _tmp) = AppState::test_with(true);
+        let _keep = _tmp;
+        state.cfg = std::sync::Arc::new(crate::config::Config { env: "prod".into(), email_driver: "smtp".into(), ..(*state.cfg).clone() });
+        let app = super::super::router(state);
+        // tanpa token -> 400
+        let (s, _, _) = req(&app, "POST", "/login", &mut Jar(HashMap::new()), Some("email=a@b.c&password=password123")).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn secure_cookie_follows_scheme() {
+        use crate::config::Config;
+        let mut h = HeaderMap::new();
+        let dev = Config { env: "dev".into(), ..Config::load() };
+        let mut rh = HeaderMap::new();
+        set_session(&mut h, "raw", &dev, &rh);
+        assert!(!h.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("Secure"));
+        let prod = Config { env: "prod".into(), ..Config::load() };
+        let mut h2 = HeaderMap::new();
+        set_session(&mut h2, "raw", &prod, &rh);
+        assert!(!h2.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("Secure"));
+        rh.insert("x-forwarded-proto", "https".parse().unwrap());
+        let mut h3 = HeaderMap::new();
+        set_session(&mut h3, "raw", &prod, &rh);
+        assert!(h3.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("Secure"));
+    }
+}

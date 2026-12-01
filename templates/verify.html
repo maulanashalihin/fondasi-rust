@@ -1,0 +1,8 @@
+<h1 class="text-xl font-bold">verify email</h1>
+{% if err != "" %}<p class="mt-2 border border-red-300 bg-red-50 text-red-800 p-3">{{ err }}</p>{% endif %}
+<p class="mt-2 text-gray-600">Didn't get the email? Resend below.</p>
+<form method="POST" action="/verify-resend" class="mt-4 flex flex-col gap-2 max-w-sm">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"/>
+<label class="text-sm">email<input class="border p-2 w-full" name="email" type="email" required/></label>
+<button class="bg-black text-white p-2">resend link</button>
+</form>
