@@ -1,4 +1,4 @@
-# AGENTS.md — fondasi-rust (mirrors fondasi Go)
+# AGENTS.md — fondasi-rust
 
 Guidelines for AI coding agents working on this repository.
 
@@ -67,7 +67,7 @@ justfile           # dev lifecycle (cargo watch wrapper)
 ## Testing
 
 - `cargo test` must be green + `cargo clippy --all-targets --tests -- -D warnings` clean before finishing.
-- Harness is `handler::testsupport::T` (mirrors Go's `newTestApp`): `T::login(email)` = register→verify→login with automatic cookie jar; `get`/`post`/`hx_post` helpers; `T::anon(&state)` for logged-out cases; `q(&state, sql)` for scalar DB assertions.
+- Harness is `handler::testsupport::T`: `T::login(email)` = register→verify→login with automatic cookie jar; `get`/`post`/`hx_post` helpers; `T::anon(&state)` for logged-out cases; `q(&state, sql)` for scalar DB assertions.
 - Tests run in dev mode (CSRF not enforced, so `post()` needs no token). Prod CSRF is tested by swapping `state.cfg` to `env="prod"` + a non-`log` email driver, rebuilding the router, and expecting 400 (see `prod_csrf` in `handler/auth.rs`).
 - Test DB = temp file per test (`test_pool` / `AppState::test_with`), NEVER `:memory:` (each pool connection = a different DB). Static dir is also temp (`AppState.static_dir`).
 - `handler::router()` is shared by main and tests — new routes/middleware are automatically covered, no drift possible.
