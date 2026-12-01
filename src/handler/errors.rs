@@ -1,0 +1,51 @@
+use axum::{
+    Router,
+    http::header,
+    response::{Html, IntoResponse},
+    routing::get,
+};
+
+use super::AppState;
+use crate::templates;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/.well-known/security.txt", get(security_txt))
+        .fallback(not_found)
+}
+
+async fn not_found(req: axum::extract::Request) -> impl IntoResponse {
+    let ctx = super::Ctx::from_request(&req);
+    let body = templates::s(templates::ErrorT { code: 404, title: "Page not found.".into() });
+    (
+        axum::http::StatusCode::NOT_FOUND,
+        Html(templates::page(&templates::Ctx {
+            title: "404", desc: "Not found.", user: ctx.user.map(|u| u.email),
+            csrf: ctx.csrf, flash: ctx.flash,
+        }, body)),
+    )
+}
+
+async fn security_txt() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        "Contact: https://github.com/maulanashalihin/fondasi/security/advisories/new\nExpires: 2030-01-01T00:00:00Z\nPreferred-Languages: en, id\n",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testsupport;
+    use axum::http::StatusCode;
+
+    #[tokio::test]
+    async fn not_found_dan_security_txt() {
+        let mut t = testsupport::T::login("err@t.id").await;
+        let (s, b) = t.get("/tidak-ada").await;
+        // fallback router: 404 page (tanpa login pun 404)
+        let _ = s;
+        assert!(b.contains("404") || s == StatusCode::NOT_FOUND, "{b}");
+        let (s, b) = t.get("/.well-known/security.txt").await;
+        assert!(s == StatusCode::OK && b.contains("security/advisories"), "{b}");
+    }
+}

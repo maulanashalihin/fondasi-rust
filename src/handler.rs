@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod errors;
 pub mod todos;
 pub mod notes;
 #[cfg(test)]
@@ -9,10 +10,10 @@ use std::sync::Arc;
 
 use axum::{
     Router,
-    extract::{FromRequestParts, Request},
-    http::{StatusCode, request::Parts},
-    middleware,
-    response::{Html, IntoResponse},
+    extract::{FromRequestParts, Path, Request, State},
+    http::{StatusCode, header, request::Parts},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
     routing::get,
 };
 
@@ -23,6 +24,7 @@ pub struct AppState {
     pub pool: db::Pool,
     pub cfg: Arc<Config>,
     pub mail: Arc<dyn mail::Sender>,
+    pub static_dir: String,
 }
 
 #[cfg(test)]
@@ -38,7 +40,10 @@ impl AppState {
         cfg.email_driver = "log".into();
         cfg.require_email_verification = verify;
         let mail: Arc<dyn mail::Sender> = new_log_sender();
-        (Self { pool, cfg: Arc::new(cfg), mail }, dir)
+        let tmp_static = dir.path().join("static");
+        std::fs::create_dir_all(&tmp_static).unwrap();
+        std::fs::write(tmp_static.join("app.js"), "x").unwrap();
+        (Self { pool, cfg: Arc::new(cfg), mail, static_dir: tmp_static.to_str().unwrap().to_string() }, dir)
     }
 }
 
@@ -96,16 +101,55 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
 /// Router tunggal (mirror fondasi routes.go): dipakai main + test.
 pub fn router(state: AppState) -> Router {
     let enforce_csrf = state.cfg.env == "prod";
+    let rl = mw::ratelimit::RateLimit::new(20);
     Router::new()
         .route("/healthz", get(healthz))
         .route("/", get(home))
-        .merge(auth::routes())
+        .route(
+            "/static/{*path}",
+            get(serve_static).route_layer(middleware::from_fn(mw::security::cache_static)),
+        )
+        .merge(auth::routes().route_layer(middleware::from_fn_with_state(
+            rl,
+            auth_limit,
+        )))
+        .merge(errors::routes())
         .merge(todos::routes().route_layer(middleware::from_fn(require_auth)))
         .merge(notes::routes().route_layer(middleware::from_fn(require_auth)))
         .layer(middleware::from_fn(mw::flash::load_flash))
         .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
         .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
         .with_state(state)
+}
+
+async fn auth_limit(
+    State(rl): State<mw::ratelimit::RateLimit>,
+    req: Request,
+    next: Next,
+) -> Response {
+    rl.layer(req, next).await
+}
+
+fn mime_for(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "css" => "text/css",
+        "js" => "application/javascript",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn serve_static(State(s): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
+    let name = crate::assets::file(&path);
+    let full = format!("{}/{}", s.static_dir.trim_end_matches('/'), name);
+    match tokio::fs::read(&full).await {
+        Ok(b) => ([(header::CONTENT_TYPE, mime_for(&full))], b).into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
+    }
 }
 
 async fn require_auth(req: Request, next: middleware::Next) -> impl IntoResponse {

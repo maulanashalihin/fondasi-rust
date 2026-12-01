@@ -26,7 +26,7 @@ pub async fn security(req: Request, next: Next) -> Response {
 /// CacheStatic: file hashed (app.<hash>.css) -> immutable 1 tahun.
 /// Tanpa manifest (dev) -> no-store.
 pub async fn cache_static(req: Request, next: Next) -> Response {
-    let immutable = req.uri().path().rsplit('.').next().map_or(false, |_| hashed(req.uri().path()));
+    let immutable = hashed(req.uri().path());
     let mut resp = next.run(req).await;
     resp.headers_mut().insert(
         header::CACHE_CONTROL,

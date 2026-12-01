@@ -1,0 +1,5 @@
+/* fondasi-rust base styles (no build step; Tailwind opsional) */
+body { font-family: system-ui, -apple-system, sans-serif; }
+a { color: #1d4ed8; }
+input, textarea, select { border-radius: 2px; }
+button { cursor: pointer; }

@@ -3,3 +3,6 @@
 data/
 .fondasi/
 .DS_Store
+static/manifest.json
+static/*.*.*
+!static/app.css

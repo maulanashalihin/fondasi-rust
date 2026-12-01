@@ -69,6 +69,13 @@ frag!(ResetT, "reset.html" { err: String, token: String, csrf: String });
 frag!(VerifyT, "verify.html" { err: String, csrf: String });
 
 #[derive(Template)]
+#[template(path = "error.html")]
+pub struct ErrorT {
+    pub code: u16,
+    pub title: String,
+}
+
+#[derive(Template)]
 #[template(path = "todos.html")]
 pub struct TodosT {
     pub csrf: String,
