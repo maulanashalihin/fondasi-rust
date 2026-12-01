@@ -10,6 +10,7 @@ LOG  := ".fondasi/dev.log"
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
+    set -o allexport; [ -f .env ] && . ./.env; set +o allexport
     if [ -f {{LOCK}} ]; then
       pid=$(python3 -c "import json;print(json.load(open('{{LOCK}}'))['pid'])" 2>/dev/null || true)
       if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
@@ -22,13 +23,15 @@ dev:
 dev-bg:
     #!/usr/bin/env bash
     set -euo pipefail
+    set -o allexport; [ -f .env ] && . ./.env; set +o allexport
     if (echo > /dev/tcp/127.0.0.1/{{PORT}}) 2>/dev/null; then
       echo "refusing: port {{PORT}} taken (human server?). Stop it first."; exit 1
     fi
     mkdir -p .fondasi
-    nohup cargo run > {{LOG}} 2>&1 &
+    cargo build 2>&1 | tail -1
+    nohup ./target/debug/fondasi-rust > {{LOG}} 2>&1 < /dev/null &
     echo "{\"pid\":$!,\"port\":{{PORT}}}" > {{LOCK}}
-    sleep 2; cat {{LOG}} | tail -3
+    sleep 2; tail -3 {{LOG}} | cut -c1-160
 
 dev-status:
     #!/usr/bin/env bash
