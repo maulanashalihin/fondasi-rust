@@ -37,7 +37,7 @@ async fn main() {
     // Purge expired/used tokens on every boot (daily cron covers the rest).
     {
         let p = pool.clone();
-        match db::blocking(&p, db::purge::purge).await {
+        match db::blocking(&p, |c| db::purge::purge(c)).await {
             Ok((s, r, v)) if s + r + v > 0 => {
                 tracing::info!("purge: removed sessions={s} resets={r} verifications={v}")
             }

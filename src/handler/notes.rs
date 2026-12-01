@@ -93,7 +93,10 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
-    let _ = db::blocking(&pool, move |c| db::notes::create(c, u.id, &title, &body)).await;
+    let wrote = db::blocking(&pool, move |c| db::notes::create(c, u.id, &title, &body)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "note create failed").into_response();
+    }
     if is_hx {
         let pool = s.pool.clone();
         let rows = db::blocking(&pool, move |c| db::notes::list_page(c, u.id, PER_PAGE, 0)).await.unwrap_or_default();
@@ -123,7 +126,10 @@ async fn update(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>, axum::
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
-    let _ = db::blocking(&pool, move |c| db::notes::update(c, id, u.id, &title, &body)).await;
+    let wrote = db::blocking(&pool, move |c| db::notes::update(c, id, u.id, &title, &body)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "note update failed").into_response();
+    }
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, "/notes".parse().unwrap());
     (StatusCode::SEE_OTHER, h, String::new()).into_response()
@@ -133,7 +139,10 @@ async fn delete(State(s): State<AppState>, ctx: Ctx, axum::extract::Query(q): ax
     let u = ctx.user.unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
     let pool = s.pool.clone();
-    let _ = db::blocking(&pool, move |c| db::notes::delete(c, id, u.id)).await;
+    let wrote = db::blocking(&pool, move |c| db::notes::delete(c, id, u.id)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "note delete failed").into_response();
+    }
     if is_hx {
         return StatusCode::OK.into_response();
     }

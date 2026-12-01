@@ -113,14 +113,20 @@ async fn register_post(
         let (raw, hash_tok) = auth::token::new_token();
         let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
         let pool2 = s.pool.clone();
-        let _ = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, uid, exp)).await;
+        let wrote = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, uid, exp)).await;
+        if wrote.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("registration failed".to_string()));
+        }
         set_session(&mut headers, &raw, &s.cfg, &ctx.headers);
         mw::flash::set_flash(&mut headers, "success", "Welcome, you are registered!");
         return redirect("/todos", headers);
     }
     let (raw, hash_tok) = auth::token::new_token();
     let pool2 = s.pool.clone();
-    let _ = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+    let wrote = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("registration failed".to_string()));
+    }
     let link = format!("{}/verify?token={raw}", s.cfg.base_url);
     let html = format!("<p>Click the link below to verify your email (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
     let _ = s.mail.send(&f.email, "Verify your fondasi account", &html, &link);
@@ -182,7 +188,10 @@ async fn login_post(
     let (raw, hash_tok) = auth::token::new_token();
     let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
     let pool2 = s.pool.clone();
-    let _ = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, u.id, exp)).await;
+    let wrote = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, u.id, exp)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("login failed".to_string()));
+    }
     set_session(&mut headers, &raw, &s.cfg, &ctx.headers);
     redirect("/todos", headers)
 }
@@ -229,7 +238,10 @@ async fn forgot_post(
         let (raw, hash_tok) = auth::token::new_token();
         let uid = u.id;
         let pool2 = s.pool.clone();
-        let _ = db::blocking(&pool2, move |c| db::resets::create_reset(c, &hash_tok, uid)).await;
+        let wrote = db::blocking(&pool2, move |c| db::resets::create_reset(c, &hash_tok, uid)).await;
+        if wrote.is_err() {
+            return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("request failed".to_string()));
+        }
         let link = format!("{}/reset?token={raw}", s.cfg.base_url);
         let html = format!("<p>Click the link below to reset your password (valid for 1 hour):</p><p><a href=\"{link}\">{link}</a></p>");
         let _ = s.mail.send(&f.email, "Reset your fondasi password", &html, &link);
@@ -278,13 +290,20 @@ async fn reset_post(
     };
     let pool2 = s.pool.clone();
     let h2 = auth::token::hash_token(&f.token);
-    let _ = db::blocking(&pool2, move |c| {
-        db::users::update_password(c, uid, &hash)?;
-        db::resets::mark_reset_used(c, &h2)?;
-        db::sessions::delete_user(c, uid)?;
+    let wrote = db::blocking(&pool2, move |c| {
+        // One transaction: a crash between statements must not leave a
+        // half-applied reset (new password + reusable token).
+        let tx = c.transaction()?;
+        db::users::update_password(&tx, uid, &hash)?;
+        db::resets::mark_reset_used(&tx, &h2)?;
+        db::sessions::delete_user(&tx, uid)?;
+        tx.commit()?;
         Ok::<_, rusqlite::Error>(())
     })
     .await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("reset failed".to_string()));
+    }
     mw::flash::set_flash(&mut headers, "success", "Password updated, please log in.");
     redirect("/login", headers)
 }
@@ -319,12 +338,17 @@ async fn verify(
     };
     let pool2 = s.pool.clone();
     let h2 = h.clone();
-    let _ = db::blocking(&pool2, move |c| {
-        db::users::mark_verified(c, uid)?;
-        db::verifications::mark_verification_used(c, &h2)?;
+    let wrote = db::blocking(&pool2, move |c| {
+        let tx = c.transaction()?;
+        db::users::mark_verified(&tx, uid)?;
+        db::verifications::mark_verification_used(&tx, &h2)?;
+        tx.commit()?;
         Ok::<_, rusqlite::Error>(())
     })
     .await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("verification failed".to_string()));
+    }
     mw::flash::set_flash(&mut headers, "success", "Email verified, please log in.");
     redirect("/login", headers)
 }
@@ -360,7 +384,10 @@ async fn verify_resend_post(
             let (raw, hash_tok) = auth::token::new_token();
             let uid = u.id;
             let pool2 = s.pool.clone();
-            let _ = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+            let wrote = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+            if wrote.is_err() {
+                return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("request failed".to_string()));
+            }
             let link = format!("{}/verify?token={raw}", s.cfg.base_url);
             let html = format!("<p>Click the link below to verify your fondasi account (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
             let _ = s.mail.send(&f.email, "Verify your fondasi account", &html, &link);

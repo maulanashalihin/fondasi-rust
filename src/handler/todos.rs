@@ -67,7 +67,10 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<C
     }
     let title = f.title.clone();
     let pool = s.pool.clone();
-    let _ = db::blocking(&pool, move |c| db::todos::create(c, u.id, &title)).await;
+    let wrote = db::blocking(&pool, move |c| db::todos::create(c, u.id, &title)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "todo create failed").into_response();
+    }
     if is_hx {
         let pool = s.pool.clone();
         let rows = db::blocking(&pool, move |c| db::todos::list_page(c, u.id, PER_PAGE, 0)).await.unwrap_or_default();
@@ -81,17 +84,23 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<C
 async fn toggle(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {
     let u = ctx.user.unwrap();
     let pool = s.pool.clone();
-    let _ = db::blocking(&pool, move |c| db::todos::toggle(c, id, u.id)).await;
+    let wrote = db::blocking(&pool, move |c| db::todos::toggle(c, id, u.id)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "todo toggle failed").into_response();
+    }
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, "/todos".parse().unwrap());
-    (StatusCode::SEE_OTHER, h, String::new())
+    (StatusCode::SEE_OTHER, h, String::new()).into_response()
 }
 
 async fn delete(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {
     let u = ctx.user.unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
     let pool = s.pool.clone();
-    let _ = db::blocking(&pool, move |c| db::todos::delete(c, id, u.id)).await;
+    let wrote = db::blocking(&pool, move |c| db::todos::delete(c, id, u.id)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "todo delete failed").into_response();
+    }
     if is_hx {
         return StatusCode::OK.into_response();
     }

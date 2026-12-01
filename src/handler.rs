@@ -144,6 +144,14 @@ fn mime_for(path: &str) -> &'static str {
 }
 
 async fn serve_static(State(s): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
+    // Block path traversal (CWE-22): axum percent-decodes before matching,
+    // so `%2e%2e` arrives here as `..`. Reject any `..` segment plus
+    // absolute and Windows-style paths before touching the filesystem.
+    // Legit asset names are bare filenames, so this never false-positives.
+    let traversal = path.starts_with('/') || path.contains('\\') || path.split('/').any(|seg| seg == "..");
+    if traversal {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
     let name = crate::assets::file(&path);
     let full = format!("{}/{}", s.static_dir.trim_end_matches('/'), name);
     match tokio::fs::read(&full).await {
@@ -214,6 +222,29 @@ mod tests {
         let (s, b) = t.get("/static/does-not-exist.css").await;
         assert_eq!(s, StatusCode::NOT_FOUND);
         assert!(b.contains("not found"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn static_traversal_blocked() {
+        // CWE-22: encoded `..` must not escape the static dir (regression:
+        // /static/%2e%2e/Cargo.toml once returned 200 with file contents).
+        // canary.txt lives ONLY in the parent of the static dir.
+        let mut t = testsupport::T::new(true);
+        let parent = std::path::Path::new(&t.state.static_dir).parent().unwrap().to_path_buf();
+        std::fs::write(parent.join("canary.txt"), "CANARY").unwrap();
+        for uri in [
+            "/static/%2e%2e/canary.txt",
+            "/static/%2E%2E/canary.txt",
+            "/static/%2e%2e/%2e%2e/canary.txt",
+            "/static/..%2fcanary.txt",
+        ] {
+            let (s, b) = t.get(uri).await;
+            assert_eq!(s, StatusCode::NOT_FOUND, "{uri}");
+            assert!(!b.contains("CANARY"), "{uri} escaped the static dir: {b}");
+        }
+        // Legit files still serve.
+        let (s, b) = t.get("/static/app.js").await;
+        assert!(s == StatusCode::OK && b == "x", "{b}");
     }
 
     #[test]

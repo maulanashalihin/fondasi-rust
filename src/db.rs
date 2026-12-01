@@ -45,16 +45,18 @@ pub fn migrate(pool: &Pool) {
 
 /// Run a blocking DB closure on tokio's blocking pool. Never call rusqlite
 /// directly on an async worker (would stall the reactor).
+/// The closure gets `&mut Connection` so multi-statement writes can use
+/// `c.transaction()`; read-only closures keep working unchanged.
 pub async fn blocking<F, T, E>(pool: &Pool, f: F) -> Result<T, String>
 where
-    F: FnOnce(&rusqlite::Connection) -> Result<T, E> + Send + 'static,
+    F: FnOnce(&mut rusqlite::Connection) -> Result<T, E> + Send + 'static,
     T: Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
     let pool = pool.clone();
     tokio::task::spawn_blocking(move || {
-        let conn = pool.get().map_err(|e| e.to_string())?;
-        f(&conn).map_err(|e| e.to_string())
+        let mut conn = pool.get().map_err(|e| e.to_string())?;
+        f(&mut conn).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
