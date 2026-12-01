@@ -1,4 +1,13 @@
+<p align="center">
+  <img src="static/favicon.svg" width="128" alt="fondasi-rust logo">
+</p>
+
 # fondasi-rust
+
+[![CI](https://github.com/maulanashalihin/fondasi-rust/actions/workflows/ci.yml/badge.svg)](https://github.com/maulanashalihin/fondasi-rust/actions)
+[![Rust](https://img.shields.io/badge/rust-1.85-orange?logo=rust)](https://www.rust-lang.org)
+[![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite)](https://www.sqlite.org/wal.html)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 Rust port of [fondasi](https://github.com/maulanashalihin/fondasi): `axum + SQLite (rusqlite, bundled — no system libs) + askama + argon2id`, HTMX/Alpine, refinery migrations.
 
