@@ -38,6 +38,17 @@ async fn main() {
 
     let pool = db::open(&cfg.db_path);
     db::migrate(&pool);
+    // Purge token kedaluwarsa/terpakai tiap boot (cron harian meng-cover sisanya).
+    {
+        let p = pool.clone();
+        match db::blocking(&p, |c| db::purge::purge(c)).await {
+            Ok((s, r, v)) if s + r + v > 0 => {
+                tracing::info!("purge: removed sessions={s} resets={r} verifications={v}")
+            }
+            Err(e) => tracing::warn!("purge failed: {e}"),
+            _ => {}
+        }
+    }
 
     let state = AppState { pool };
     let app = Router::new()

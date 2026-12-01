@@ -2,6 +2,13 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::params;
 use std::sync::Arc;
 
+pub mod models;
+pub mod purge;
+pub mod resets;
+pub mod sessions;
+pub mod users;
+pub mod verifications;
+
 pub type Pool = Arc<r2d2::Pool<SqliteConnectionManager>>;
 
 /// Open the SQLite pool. Pragmas are set PER CONNECTION via with_init —
@@ -54,4 +61,27 @@ where
 pub async fn ping(pool: &Pool) -> Result<(), String> {
     blocking(pool, |c| c.query_row("SELECT 1", params![], |r| r.get::<_, i64>(0))).await?;
     Ok(())
+}
+
+#[cfg(test)]
+pub mod testutil {
+    use super::Pool;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static N: AtomicU64 = AtomicU64::new(0);
+
+    /// DB file temp per test. Pool WAJIB hidup selama test dipakai.
+    /// Jangan :memory: — tiap koneksi pool = DB yang beda.
+    pub fn test_pool() -> (Pool, r2d2::PooledConnection<r2d2_sqlite::SqliteConnectionManager>) {
+        let p = format!(
+            "/tmp/fr-test-{}-{}.db",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        );
+        let _ = std::fs::remove_file(&p);
+        let pool = super::open(&p);
+        super::migrate(&pool);
+        let conn = pool.get().unwrap();
+        (pool, conn)
+    }
 }
