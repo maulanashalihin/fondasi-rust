@@ -1,7 +1,9 @@
 mod auth;
 mod config;
+mod cookies;
 mod db;
 mod mail;
+mod middleware;
 
 use axum::{Router, http::StatusCode, response::IntoResponse, routing::get};
 

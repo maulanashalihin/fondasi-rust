@@ -1,0 +1,90 @@
+use axum::{
+    extract::Request,
+    http::header,
+    middleware::Next,
+    response::Response,
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+use crate::cookies;
+
+const FLASH_COOKIE: &str = "fondasi_flash";
+
+/// Flash sekali-baca (mirror fondasi flash.Load): dibaca dari cookie,
+/// dimasukkan ke extensions, cookie-nya dihapus di respons.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flash {
+    pub kind: String,
+    pub msg: String,
+}
+
+pub async fn load_flash(mut req: Request, next: Next) -> Response {
+    if let Some(v) = cookies::get(req.headers(), FLASH_COOKIE) {
+        if let Ok(raw) = URL_SAFE_NO_PAD.decode(&v) {
+            if let Some((kind, msg)) = String::from_utf8_lossy(&raw).split_once('|') {
+                req.extensions_mut().insert(Flash {
+                    kind: kind.to_string(),
+                    msg: msg.to_string(),
+                });
+            }
+        }
+    }
+    let mut resp = next.run(req).await;
+    if let Ok(hv) = axum::http::HeaderValue::from_str(&cookies::set_cookie(
+        FLASH_COOKIE,
+        "",
+        "Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+    )) {
+        resp.headers_mut().append(header::SET_COOKIE, hv);
+    }
+    resp
+}
+
+/// Pasang flash untuk respons berikutnya (encode base64url "kind|msg").
+pub fn set_flash(headers: &mut axum::http::HeaderMap, kind: &str, msg: &str) {
+    let v = URL_SAFE_NO_PAD.encode(format!("{kind}|{msg}"));
+    if let Ok(hv) = axum::http::HeaderValue::from_str(&cookies::set_cookie(
+        FLASH_COOKIE,
+        &v,
+        "Path=/; Max-Age=60; HttpOnly; SameSite=Lax",
+    )) {
+        headers.append(header::SET_COOKIE, hv);
+    }
+}
+
+pub fn current(req: &Request) -> Option<Flash> {
+    req.extensions().get::<Flash>().cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, routing::get};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn roundtrip_dan_hapus() {
+        async fn h(req: Request) -> String {
+            match current(&req) {
+                Some(f) => format!("{}:{}", f.kind, f.msg),
+                None => "none".to_string(),
+            }
+        }
+        let app = Router::new().route("/", get(h)).layer(axum::middleware::from_fn(load_flash));
+        // tanpa cookie -> none, tetap ada header penghapus
+        let resp = app.clone().oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        let b = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
+        assert_eq!(&b[..], b"none");
+        // pasang lalu baca
+        let mut headers = axum::http::HeaderMap::new();
+        set_flash(&mut headers, "success", "halo dunia");
+        let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().to_string();
+        let val = cookie.split(';').next().unwrap().to_string();
+        let req = Request::builder().uri("/").header(header::COOKIE, val).body(axum::body::Body::empty()).unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        let cleared = resp.headers().get_all(header::SET_COOKIE).iter().any(|v| v.to_str().unwrap().contains("Max-Age=0"));
+        assert!(cleared, "flash harus dihapus setelah dibaca");
+        let b = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
+        assert_eq!(&b[..], b"success:halo dunia");
+    }
+}
