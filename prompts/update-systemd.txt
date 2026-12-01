@@ -1,0 +1,36 @@
+# Routine update — fondasi-rust on systemd (no Docker)
+#
+# Paste this file to your AI agent after pushing new code to GitHub.
+# The agent reads connection details from ./deploy.env (gitignored).
+# It backs up the DB first, then builds + restarts. Expect 3-8 minutes
+# (release build; incremental after the first deploy).
+
+Update my fondasi-rust app. Read ./deploy.env for SSH, path, service, port.
+
+Steps:
+1. SSH into the server. Verify the service is currently active
+   (`systemctl is-active fondasi-rust`) and note the deployed version
+   (`git -C /opt/fondasi-rust rev-parse --short HEAD` if it's a clone,
+   else skip).
+2. BACKUP FIRST (non-empty `sqlite3` output = backup needed):
+   the app sets a 5s busy timeout, so a live backup is safe.
+   ```
+   DB=$(grep DB_PATH /etc/fondasi-rust.env | cut -d= -f2)
+   mkdir -p /var/backups
+   sqlite3 "$DB" ".backup /var/backups/fondasi-rust-pre-$(date +%F-%H%M).db"
+   ```
+   Keep max 3 pre-update backups; delete the oldest in the same cycle:
+   `ls -1t /var/backups/fondasi-rust-pre-* | tail -n +4 | xargs -r rm -f`.
+3. Pull latest code in /opt/fondasi-rust (`git pull`), then rebuild:
+   `cargo build --release` (same user as first deploy).
+4. Copy the fresh binary + static dir into place (same as deploy step 5),
+   keeping ownership `fondasi-rust:fondasi-rust`.
+5. `systemctl restart fondasi-rust`, wait 5s, verify:
+   - `systemctl is-active fondasi-rust` → active
+   - `curl http://localhost:<port>/healthz` → 200
+   - journal shows the new boot + purge line (`journalctl -u fondasi-rust -n 5`)
+   - spot-check one public page (e.g. `/login` → 200).
+6. If anything fails: `systemctl stop fondasi-rust`, restore the newest
+   pre-update backup over the DB path, `systemctl start fondasi-rust`,
+   and report what broke (paste the journal).
+7. Tell me the new commit hash, health check results, and backup kept.
