@@ -21,7 +21,38 @@ Rust port of [fondasi](https://github.com/maulanashalihin/fondasi): `axum + SQLi
 
 DB layer follows the [dulak](https://github.com/maulanashalihin/dulak) pattern
 (typed functions over raw SQL, one file per domain) — no SQL codegen.
-See benchmark rationale: [best-framework](https://github.com/maulanashalihin/best-framework).
+
+## why a Rust port?
+
+This port exists because of
+[best-framework](https://github.com/maulanashalihin/best-framework) —
+honest benchmarks for realistic SQLite apps (Go stdlib/chi/echo/gin/fiber
+vs Rust axum + rusqlite, same SQLite file in WAL mode with
+`busy_timeout=5000`, pool of 25, 5000 seeded rows, identical endpoints:
+`/hello`, `GET /users/:id`, `POST /users`, a 512KB static file, and an
+SSR page of 100 todos).
+
+What the numbers said (Mac localhost, 5s per scenario):
+
+- Raw HTTP: axum is fastest (138k rps hello) but everything does >120k —
+  irrelevant for real apps (DB + auth + JSON dominate).
+- SQLite read/write: Go wins across the board. Framework + driver
+  efficiency matter more than language here.
+- SSR: askama renders ~3x faster than templ (12 vs 37µs for 100 items,
+  83k vs 30–38k rps served) — real, but noise next to 0.1–1ms of DB work.
+- Static files: loopback-saturating everywhere (7–8GB/s, echo/gin ~5GB/s). On a real VPS everything
+  saturates a 1Gbps NIC first — cache headers (`immutable`) matter, not
+  the framework.
+- Binaries: 3.7MB (axum) vs 15–34MB (Go); clean build 19s vs 6–9s.
+- Hard lesson: SQLite pragmas must be set **per connection**
+  (`with_init` / DSN `_pragma`). A pooled `Exec` loop only hits random
+  connections and causes mass `SQLITE_BUSY` — see `src/db.rs`.
+
+So `fondasi-rust` is the production version of the `rust-axum` benchmark
+harness: same fondasi DX and auth flows, rebuilt on axum + rusqlite
+(bundled, no system libs) + askama + refinery. Pick it for the tiny
+binary and compile-checked templates — not for mythical DB speed (Go
+still wins there).
 
 ## start a new app
 
