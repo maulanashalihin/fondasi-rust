@@ -3,14 +3,14 @@ use std::any::Any;
 use axum::{http::StatusCode, response::{IntoResponse, Response}};
 use tower_http::catch_panic::CatchPanicLayer;
 
-/// Panic di handler -> 500 (bukan plaintext, bukan conn reset).
-/// Dipasang paling luar agar selalu jalan.
+/// A panicking handler becomes a 500 (not plaintext, not a dropped connection).
+/// Mounted outermost so it always runs.
 pub fn layer() -> CatchPanicLayer<fn(Box<dyn Any + Send + 'static>) -> Response> {
     CatchPanicLayer::custom(handle_panic)
 }
 
 fn handle_panic(_err: Box<dyn Any + Send + 'static>) -> Response {
-    tracing::error!("panic ditangkap -> 500");
+    tracing::error!("panic caught -> 500");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
@@ -26,7 +26,7 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn panic_jadi_500() {
+    async fn panic_becomes_500() {
         async fn boom() -> &'static str {
             panic!("boom")
         }

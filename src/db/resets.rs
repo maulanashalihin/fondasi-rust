@@ -7,7 +7,7 @@ pub struct TokenRow {
 }
 
 fn get(conn: &Connection, table: &str, token_hash: &str) -> rusqlite::Result<Option<TokenRow>> {
-    // table disisipkan dari konstanta internal saja, bukan input user.
+    // table is interpolated from internal constants only, never user input.
     let sql = format!("SELECT user_id, expires_at, used_at IS NOT NULL FROM {table} WHERE token_hash=?");
     conn.query_row(&sql, params![token_hash], |r| {
         Ok(TokenRow {
@@ -42,7 +42,7 @@ pub fn valid(row: Option<TokenRow>) -> Option<i64> {
     Some(r.user_id)
 }
 
-// --- password_resets (1 jam) ---
+// --- password_resets (1 hour) ---
 pub fn create_reset(conn: &Connection, h: &str, uid: i64) -> rusqlite::Result<()> {
     create(conn, "password_resets", h, uid, 3600)
 }
@@ -53,7 +53,7 @@ pub fn mark_reset_used(conn: &Connection, h: &str) -> rusqlite::Result<()> {
     mark_used(conn, "password_resets", h)
 }
 
-// --- email_verifications (24 jam) ---
+// --- email_verifications (24 hours) ---
 pub fn create_verification(conn: &Connection, h: &str, uid: i64) -> rusqlite::Result<()> {
     create(conn, "email_verifications", h, uid, 86400)
 }

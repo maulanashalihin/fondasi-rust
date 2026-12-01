@@ -7,8 +7,8 @@ use axum::{
 
 use crate::assets::hashed;
 
-/// Security headers standar (mirror fondasi middleware/security.go).
-/// unsafe-eval WAJIB untuk hx-on:* + Alpine (kompilasi ekspresi).
+/// Standard security headers (mirrors fondasi middleware/security.go).
+/// unsafe-eval is REQUIRED for hx-on:* + Alpine (expression compilation).
 pub async fn security(req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
@@ -23,8 +23,8 @@ pub async fn security(req: Request, next: Next) -> Response {
     resp
 }
 
-/// CacheStatic: file hashed (app.<hash>.css) -> immutable 1 tahun.
-/// Tanpa manifest (dev) -> no-store.
+/// CacheStatic: hashed files (app.<hash>.css) -> immutable for 1 year.
+/// Without a manifest (dev) -> no-store.
 pub async fn cache_static(req: Request, next: Next) -> Response {
     let immutable = hashed(req.uri().path());
     let mut resp = next.run(req).await;

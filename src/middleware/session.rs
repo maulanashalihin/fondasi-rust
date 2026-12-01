@@ -9,8 +9,8 @@ pub struct User {
     pub email: String,
 }
 
-/// Mirror middleware.LoadUser fondasi: cookie -> user di extensions.
-/// Session kedaluwarsa dihapus + dianggap logout.
+/// Mirrors fondasi middleware.LoadUser: cookie -> user in extensions.
+/// Expired sessions are deleted and treated as logged out.
 pub async fn load_user(State(pool): State<db::Pool>, mut req: Request, next: Next) -> Response {
     if let Some(raw) = cookies::get(req.headers(), token::SESSION_COOKIE) {
         let hash = token::hash_token(&raw);
@@ -61,7 +61,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn anon_tanpa_cookie() {
+    async fn anon_without_cookie() {
         let (pool, _) = test_pool();
         let b = app(pool).oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         let bytes = axum::body::to_bytes(b.into_body(), 64).await.unwrap();
@@ -69,7 +69,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn login_dan_expired() {
+    async fn login_and_expired() {
         let (pool, conn) = test_pool();
         let uid = db::users::create(&conn, "lu@t.id", "h").unwrap();
         drop(conn);
@@ -81,7 +81,7 @@ mod tests {
         let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
         assert_eq!(&bytes[..], b"lu@t.id");
 
-        // kedaluwarsakan -> anon + baris terhapus
+        // expire it -> anon + row deleted
         let p3 = pool.clone();
         db::blocking(&p3, move |c| {
             c.execute("UPDATE sessions SET expires_at=strftime('%s','now')-1", [])

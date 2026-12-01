@@ -34,7 +34,7 @@ async fn main() {
     let pool = db::open(&cfg.db_path);
     db::migrate(&pool);
     assets::load("./static");
-    // Purge token kedaluwarsa/terpakai tiap boot (cron harian meng-cover sisanya).
+    // Purge expired/used tokens on every boot (daily cron covers the rest).
     {
         let p = pool.clone();
         match db::blocking(&p, db::purge::purge).await {

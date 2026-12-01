@@ -1,4 +1,4 @@
-//! Test harness bersama (mirror newTestApp + postForm/get fondasi Go).
+//! Shared test harness (mirrors fondasi Go's newTestApp + postForm/get).
 use std::collections::HashMap;
 
 use axum::{
@@ -109,12 +109,12 @@ impl T {
 
     pub fn anon(state: &AppState) -> Self {
         let app = super::router(state.clone());
-        // temp dir dummy: state owns DB; AppState tidak pegang dir
+        // dummy temp dir: state owns the DB; AppState does not hold the dir
         Self { app, state: state.clone(), _tmp: tempfile::tempdir().unwrap(), jar: HashMap::new() }
     }
 }
 
-/// Query skalar untuk assert DB.
+/// Scalar query helper for DB assertions.
 pub async fn q<T>(state: &AppState, sql: &str) -> T
 where
     T: rusqlite::types::FromSql + Send + 'static,

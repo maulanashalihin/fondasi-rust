@@ -1,7 +1,7 @@
 use rusqlite::{Connection, params};
 
-/// Hapus token kedaluwarsa/terpakai. Dipanggil tiap boot + cron harian.
-/// Mengembalikan (sessions, resets, verifications) yang dihapus.
+/// Delete expired/used tokens. Called on every boot + daily cron.
+/// Returns the (sessions, resets, verifications) removed.
 pub fn purge(conn: &Connection) -> rusqlite::Result<(u64, u64, u64)> {
     let s = conn.execute(
         "DELETE FROM sessions WHERE expires_at < strftime('%s','now')",

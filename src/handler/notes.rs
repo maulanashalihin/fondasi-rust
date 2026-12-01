@@ -154,32 +154,32 @@ mod tests {
     #[tokio::test]
     async fn notes_ops() {
         let mut t = testsupport::T::login("notes@t.id").await;
-        let (s, _, _) = t.post("/notes", "title=belanja&body=beli+kopi").await;
+        let (s, _, _) = t.post("/notes", "title=groceries&body=buy+coffee").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        let (s, _, _) = t.post("/notes", "title=rapat&body=bahas+roadmap").await;
+        let (s, _, _) = t.post("/notes", "title=meeting&body=discuss+roadmap").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        let (s, b) = t.get("/notes?q=belanja").await;
-        assert!(s == StatusCode::OK && b.contains("beli kopi") && !b.contains("roadmap"), "{b}");
+        let (s, b) = t.get("/notes?q=groceries").await;
+        assert!(s == StatusCode::OK && b.contains("buy coffee") && !b.contains("roadmap"), "{b}");
         let (s, b) = t.get("/notes?q=roadmap").await;
-        assert!(s == StatusCode::OK && b.contains("rapat"), "{b}");
-        // % literal, bukan wildcard
+        assert!(s == StatusCode::OK && b.contains("meeting"), "{b}");
+        // % literal, not a wildcard
         let (s, _, _) = t.post("/notes", "title=100%25&body=x").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let (s, b) = t.get("/notes?q=100%25").await;
         assert!(s == StatusCode::OK && b.contains("100%"), "{b}");
         // edit page + update
-        let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='rapat'").await;
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='meeting'").await;
         let (s, b) = t.get(&format!("/notes/{id}/edit")).await;
         assert!(s == StatusCode::OK && b.contains("roadmap"), "{b}");
-        let (s, _, _) = t.post(&format!("/notes/{id}"), "title=rapat+besar&body=bahas+roadmap").await;
+        let (s, _, _) = t.post(&format!("/notes/{id}"), "title=big+meeting&body=discuss+roadmap").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        let (s, b) = t.get("/notes?q=besar").await;
-        assert!(s == StatusCode::OK && b.contains("rapat besar"), "{b}");
-        // hapus non-HTMX dari search -> balik ke query
-        let (s, h, _) = t.post(&format!("/notes/{id}/delete?q=besar"), "").await;
+        let (s, b) = t.get("/notes?q=big").await;
+        assert!(s == StatusCode::OK && b.contains("big meeting"), "{b}");
+        // non-HTMX delete from search -> back to the query
+        let (s, h, _) = t.post(&format!("/notes/{id}/delete?q=big"), "").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/notes?q=besar");
-        // pagination search: 11 catatan
+        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/notes?q=big");
+        // pagination search: 11 notes
         for i in 0..11 {
             let (s, _, _) = t.post("/notes", &format!("title=pageme-{i:02}")).await;
             assert_eq!(s, StatusCode::SEE_OTHER);
@@ -191,7 +191,7 @@ mod tests {
         // HTMX create
         let (s, b) = t.hx_post("/notes", "title=hx-note").await;
         assert!(s == StatusCode::OK && b.contains("hx-note"), "{b}");
-        // validasi + 404 + anon
+        // validation + 404 + anon
         let (s, _, _) = t.post("/notes", "title=").await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
         let (s, _) = t.get("/notes/999999/edit").await;

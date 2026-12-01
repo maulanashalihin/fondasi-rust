@@ -20,7 +20,7 @@ pub fn count(conn: &Connection, user_id: i64) -> rusqlite::Result<i64> {
     conn.query_row("SELECT COUNT(*) FROM notes WHERE user_id=?", params![user_id], |r| r.get(0))
 }
 
-/// Substring literal (instr, bukan LIKE — % dan _ aman). Mirror fondasi Go.
+/// Literal substring match (instr, not LIKE — % and _ are safe). Mirrors fondasi Go.
 pub fn search_page(conn: &Connection, user_id: i64, q: &str, limit: i64, offset: i64) -> rusqlite::Result<Vec<NoteRow>> {
     let mut stmt = conn.prepare("SELECT id, title, body FROM notes WHERE user_id=? AND (instr(title, ?)>0 OR instr(body, ?)>0) ORDER BY id DESC LIMIT ? OFFSET ?")?;
     let rows: rusqlite::Result<Vec<NoteRow>> = stmt.query_map(params![user_id, q, q, limit, offset], map_row)?.collect();
@@ -63,15 +63,15 @@ mod tests {
     fn ops() {
         let (_pool, c) = test_pool();
         let uid = crate::db::users::create(&c, "n@t.id", "h").unwrap();
-        let id = super::create(&c, uid, "belanja", "beli kopi").unwrap();
-        super::create(&c, uid, "rapat", "roadmap").unwrap();
+        let id = super::create(&c, uid, "groceries", "buy coffee").unwrap();
+        super::create(&c, uid, "meeting", "roadmap").unwrap();
         assert_eq!(super::count(&c, uid).unwrap(), 2);
-        assert_eq!(super::search_page(&c, uid, "kopi", 10, 0).unwrap().len(), 1);
-        assert_eq!(super::count_search(&c, uid, "kopi").unwrap(), 1);
+        assert_eq!(super::search_page(&c, uid, "coffee", 10, 0).unwrap().len(), 1);
+        assert_eq!(super::count_search(&c, uid, "coffee").unwrap(), 1);
         assert!(super::get(&c, id, uid).unwrap().is_some());
         assert!(super::get(&c, 999, uid).unwrap().is_none());
-        super::update(&c, id, uid, "belanja besar", "kopi susu").unwrap();
-        assert_eq!(super::get(&c, id, uid).unwrap().unwrap().title, "belanja besar");
+        super::update(&c, id, uid, "big groceries", "milk coffee").unwrap();
+        assert_eq!(super::get(&c, id, uid).unwrap().unwrap().title, "big groceries");
         super::delete(&c, id, uid).unwrap();
         assert_eq!(super::count(&c, uid).unwrap(), 1);
     }

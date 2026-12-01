@@ -4,8 +4,8 @@ use axum::{
     response::Response,
 };
 
-/// Request ID: hormati X-Request-ID masuk (tracing lintas service),
-/// generate bila kosong. Selalu echo di respons.
+/// Request ID: honor an incoming X-Request-ID (cross-service tracing),
+/// generate one when empty. Always echoed on the response.
 pub async fn request_id(mut req: Request, next: Next) -> Response {
     let id = req
         .headers()
@@ -29,8 +29,8 @@ fn new_id() -> String {
 #[derive(Clone)]
 pub struct RequestId(pub String);
 
-/// Access log: satu baris per request dengan request_id (mirror fondasi).
-/// Prod = JSON via tracing subscriber; dev = text.
+/// Access log: one line per request with the request_id (mirrors fondasi).
+/// Prod = JSON via the tracing subscriber; dev = text.
 pub async fn access_log(req: Request, next: Next) -> Response {
     let start = std::time::Instant::now();
     let method = req.method().clone();
@@ -52,13 +52,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn echo_dan_generate() {
+    async fn echo_and_generate() {
         let app = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn(request_id));
         let r = app.clone().oneshot(Request::builder().uri("/").header("x-request-id", "abc-123").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.headers()["x-request-id"], "abc-123");
         let r = app.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert!(!r.headers()["x-request-id"].to_str().unwrap().is_empty());
-        // access log jalan tanpa panic
+        // access log runs without panicking
         let app2 = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn(access_log));
         let r = app2.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.status(), StatusCode::OK);

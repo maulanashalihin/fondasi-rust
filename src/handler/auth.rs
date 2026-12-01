@@ -42,8 +42,8 @@ fn page(title: &'static str, desc: &'static str, ctx: &Ctx, body: String) -> axu
 }
 
 fn set_session(headers: &mut HeaderMap, raw: &str, cfg: &crate::config::Config, req_headers: &HeaderMap) {
-    // Secure hanya bila prod + benar-benar TLS (langsung atau via proxy
-    // X-Forwarded-Proto) — cookie Secure di HTTP polos tidak pernah kembali.
+    // Secure only on prod + real TLS (direct or via the
+    // X-Forwarded-Proto proxy header) — a Secure cookie over plain HTTP never comes back.
     let secure = cfg.env == "prod"
         && req_headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
     let mut c = format!("{SESSION_COOKIE}={raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000");
@@ -432,11 +432,11 @@ mod tests {
         let (s, h, _) = req(&app, "POST", "/register", &mut jar, Some("email=a%40t.id&password=password123")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert_eq!(h.get(header::LOCATION).unwrap(), "/login");
-        // login diblokir sebelum verifikasi
+        // login blocked before verification
         let (s, _, b) = req(&app, "POST", "/login", &mut jar, Some("email=a%40t.id&password=password123")).await;
         assert_eq!(s, StatusCode::OK);
         assert!(b.contains("verify your email"), "{b}");
-        // verify -> login ok (token buat sendiri + insert langsung)
+        // verify -> login ok (self-made token + direct insert)
         let (raw2, hash2) = crate::auth::token::new_token();
         let pool = state.pool.clone();
         db::blocking(&pool, move |c| {
@@ -449,16 +449,16 @@ mod tests {
         let (s, h, _) = req(&app, "POST", "/login", &mut jar, Some("email=a%40t.id&password=password123")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert_eq!(h.get(header::LOCATION).unwrap(), "/todos");
-        // password salah
-        let (s, _, b) = req(&app, "POST", "/login", &mut Jar(HashMap::new()), Some("email=a%40t.id&password=salahpass")).await;
+        // wrong password
+        let (s, _, b) = req(&app, "POST", "/login", &mut Jar(HashMap::new()), Some("email=a%40t.id&password=wrongpass")).await;
         assert!(s == StatusCode::OK && b.contains("wrong email"), "{b}");
-        // forgot selalu sukses (termasuk email asing)
+        // forgot always succeeds (including unknown emails)
         let (s, _, _) = req(&app, "POST", "/forgot", &mut jar, Some("email=ghost%40t.id")).await;
         assert_eq!(s, StatusCode::OK);
         // reset invalid
-        let (s, _, b) = req(&app, "POST", "/reset", &mut jar, Some("token=nope&password=barupass123")).await;
+        let (s, _, b) = req(&app, "POST", "/reset", &mut jar, Some("token=nope&password=newpass456")).await;
         assert!(s == StatusCode::OK && b.contains("expired"), "{b}");
-        // reset valid -> login password baru
+        // valid reset -> login with the new password
         let (raw3, hash3) = crate::auth::token::new_token();
         let pool = state.pool.clone();
         db::blocking(&pool, move |c| {
@@ -470,13 +470,13 @@ mod tests {
         assert_eq!(s, StatusCode::SEE_OTHER);
         let (s, _, _) = req(&app, "POST", "/login", &mut Jar(HashMap::new()), Some("email=a%40t.id&password=newpass123")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        // validasi
+        // validation
         let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=&password=short")).await;
         assert!(s == StatusCode::OK && b.contains("email required"), "{b}");
-        // logout tanpa cookie tetap 303
+        // logout without a cookie still 303
         let (s, _, _) = req(&app, "POST", "/logout", &mut Jar(HashMap::new()), None).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        // verify tanpa token
+        // verify without a token
         let (s, _, b) = req(&app, "GET", "/verify", &mut Jar(HashMap::new()), None).await;
         assert!(s == StatusCode::OK && b.contains("missing token"), "{b}");
     }
@@ -499,7 +499,7 @@ mod tests {
         let _keep = _tmp;
         state.cfg = std::sync::Arc::new(crate::config::Config { env: "prod".into(), email_driver: "smtp".into(), ..(*state.cfg).clone() });
         let app = super::super::router(state);
-        // tanpa token -> 400
+        // without a token -> 400
         let (s, _, _) = req(&app, "POST", "/login", &mut Jar(HashMap::new()), Some("email=a@b.c&password=password123")).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
     }

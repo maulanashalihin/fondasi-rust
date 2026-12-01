@@ -3,10 +3,10 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 
 pub const SESSION_COOKIE: &str = "fondasi_session";
-/// Sama seperti fondasi Go: 30x24 jam.
+/// Same as fondasi Go: 30x24 hours.
 pub const SESSION_TTL_SECS: i64 = 30 * 24 * 3600;
 
-/// NewToken: 32 byte acak -> (raw base64url, sha256-base64). Mirror fondasi.
+/// NewToken: 32 random bytes -> (raw base64url, sha256-base64). Mirrors fondasi.
 pub fn new_token() -> (String, String) {
     let mut b = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut b);

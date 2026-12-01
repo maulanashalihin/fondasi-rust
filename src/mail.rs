@@ -33,9 +33,9 @@ impl Sender for LogSender {
 }
 
 // --- smtp (lettre) ---
-// SMTP_URL format: smtp://user:pass@host:port (STARTTLS oportunistik:
-// di-upgrade bila server mendukung, polos bila tidak — cermin perilaku
-// plaintext fondasi Go) atau smtps://... (TLS langsung, disarankan).
+// SMTP_URL format: smtp://user:pass@host:port (opportunistic STARTTLS:
+// upgraded when the server supports it, plaintext otherwise — mirrors
+// fondasi Go plaintext behavior) or smtps://... (direct TLS, recommended).
 struct SmtpSender {
     cfg: Config,
 }
@@ -152,11 +152,11 @@ mod tests {
         let mut c = test_config("bogus");
         c.email_driver = "bogus".into();
         assert!(new_sender(&c).send("a@b.c", "s", "h", "t").is_ok());
-        // normalisasi URL: smtp polos -> opportunistic, smtps dibiarkan
+        // URL normalization: plain smtp -> opportunistic, smtps left as-is
         assert_eq!(smtp_transport_url("smtp://u:p@h:587"), "smtp://u:p@h:587?tls=opportunistic");
         assert_eq!(smtp_transport_url("smtps://u:p@h:465"), "smtps://u:p@h:465");
         assert_eq!(smtp_transport_url("smtp://u:p@h:587?tls=required"), "smtp://u:p@h:587?tls=required");
-        // URL sampah ditolak from_url
+        // garbage URLs are rejected by from_url
         let mut bad = test_config("smtp");
         bad.smtp_url = "://bad url".into();
         assert!(SmtpSender { cfg: bad }.send("a@b.c", "s", "h", "t").is_err());

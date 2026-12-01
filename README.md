@@ -32,10 +32,10 @@ cp .env.example .env
 just dev   # http://localhost:8081 (cargo watch reload)
 ```
 
-CSS pakai Tailwind (mirror fondasi): sumber `static/input.css`, output
-`static/app.css` (ter-commit, tanpa build step). Edit lalu:
-`just css` (butuh ` .tools/tailwindcss`, unduh standalone dari
-tailwindcss releases bila belum ada).
+CSS uses Tailwind (mirrors fondasi): source `static/input.css`, output
+`static/app.css` (committed, no build step). After editing run:
+`just css` (needs `.tools/tailwindcss`, download the standalone binary from
+tailwindcss releases if missing).
 
 ## auth
 
@@ -73,8 +73,8 @@ whole file to your agent. Routine updates: `prompts/update-systemd.txt`
 
 ## vibecoder guide (no coding needed)
 
-1. Describe the feature in plain words ("tambah halaman arsip dengan
-   pencarian") — the agent writes code + tests + docs.
+1. Describe the feature in plain words ("add an archive page with
+   search") — the agent writes code + tests + docs.
 2. Never paste API keys anywhere except to your own agent. Keys live in
    `.env` / `/etc/fondasi-rust.env`, nowhere else.
 3. Every code change must keep `cargo test` + `cargo clippy -- -D warnings` green.

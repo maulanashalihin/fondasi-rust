@@ -29,7 +29,7 @@ async fn not_found(req: axum::extract::Request) -> impl IntoResponse {
 async fn security_txt() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        "Contact: https://github.com/maulanashalihin/fondasi/security/advisories/new\nExpires: 2030-01-01T00:00:00Z\nPreferred-Languages: en, id\n",
+        "Contact: https://github.com/maulanashalihin/fondasi/security/advisories/new\nExpires: 2030-01-01T00:00:00Z\nPreferred-Languages: en\n",
     )
 }
 
@@ -39,10 +39,10 @@ mod tests {
     use axum::http::StatusCode;
 
     #[tokio::test]
-    async fn not_found_dan_security_txt() {
+    async fn not_found_and_security_txt() {
         let mut t = testsupport::T::login("err@t.id").await;
-        let (s, b) = t.get("/tidak-ada").await;
-        // fallback router: 404 page (tanpa login pun 404)
+        let (s, b) = t.get("/no-such-page").await;
+        // fallback router: 404 page (even without login)
         let _ = s;
         assert!(b.contains("404") || s == StatusCode::NOT_FOUND, "{b}");
         let (s, b) = t.get("/.well-known/security.txt").await;

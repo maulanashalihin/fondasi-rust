@@ -1,7 +1,7 @@
 use std::env;
 
 #[derive(Debug, Clone)]
-// allow(dead_code): email fields dipakai fase 3-4 (mail + verify).
+// allow(dead_code): email fields are used in phases 3-4 (mail + verify).
 #[allow(dead_code)]
 pub struct Config {
     pub port: String,

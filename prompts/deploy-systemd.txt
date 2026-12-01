@@ -11,8 +11,8 @@
 #   /opt/fondasi-rust    → where to install on the server (or keep as-is)
 #   APP_PORT             → pick a port (e.g. 8085, 9090)
 #
-# Catatan: release build Rust ~5-10 menit di VPS kecil (kompilasi deps
-# sekali saja; update berikutnya incremental, jauh lebih cepat).
+# Note: a Rust release build takes ~5-10 min on a small VPS (deps compile
+# only once; later updates are incremental and much faster).
 
 Deploy my fondasi-rust app on my VPS using systemd (no Docker). Here are
 the details:
@@ -51,7 +51,7 @@ Steps:
    - BASE_URL=https://your-domain.com (or http://SERVER_IP:<port> if none)
    - APP_ENV=prod
    - EMAIL_DRIVER + credentials (smtp recommended to start; see README).
-   - REQUIRE_EMAIL_VERIFICATION=false (demo) atau true (produksi).
+   - REQUIRE_EMAIL_VERIFICATION=false (demo) or true (production).
    The binary reads env from the environment; the systemd unit passes it.
 7. Create /etc/systemd/system/fondasi-rust.service (service name is always
    `fondasi-rust` regardless of install path):
@@ -77,9 +77,9 @@ Steps:
    [Install]
    WantedBy=multi-user.target
    ```
-   (WorkingDirectory HARUS /opt/fondasi-rust — app baca ./static dari situ.
+   (WorkingDirectory MUST be /opt/fondasi-rust — the app reads ./static from there.
    DB writes go to /var/lib/fondasi-rust, hence ReadWritePaths.
-   Migrations TIDAK perlu working dir — sudah di-embed di binary.)
+   Migrations need no working dir — already embedded in the binary.)
 8. Enable and start: `systemctl daemon-reload && systemctl enable --now fondasi-rust`.
 9. If the port is not in UFW rules, allow it: `sudo ufw allow <port>/tcp`.
 10. Verify: curl http://localhost:<port>/healthz should return 200, and the

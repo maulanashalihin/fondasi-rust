@@ -43,7 +43,7 @@ mod tests {
     fn ops() {
         let (_pool, c) = test_pool();
         let uid = crate::db::users::create(&c, "t@t.id", "h").unwrap();
-        let id = super::create(&c, uid, "satu").unwrap();
+        let id = super::create(&c, uid, "one").unwrap();
         assert_eq!(super::count(&c, uid).unwrap(), 1);
         assert_eq!(super::list_page(&c, uid, 10, 0).unwrap().len(), 1);
         super::toggle(&c, id, uid).unwrap();

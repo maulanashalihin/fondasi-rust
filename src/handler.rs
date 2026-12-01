@@ -62,8 +62,8 @@ pub fn user_email(req: &Request) -> Option<String> {
     mw::session::current(req).map(|u| u.email)
 }
 
-/// Ctx: ringkasan request untuk handler (tanpa body — aman digabung Form).
-/// User/CSRF/flash diisi middleware; headers untuk cookie + TLS detection.
+/// Ctx: per-request summary for handlers (no body — safe to combine with Form).
+/// User/CSRF/flash come from middleware; headers are for cookies + TLS detection.
 pub struct Ctx {
     pub user: Option<mw::session::User>,
     pub csrf: String,
@@ -98,7 +98,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
     }
 }
 
-/// Router tunggal (mirror fondasi routes.go): dipakai main + test.
+/// Single router (mirrors fondasi routes.go): used by main + tests.
 pub fn router(state: AppState) -> Router {
     let enforce_csrf = state.cfg.env == "prod";
     let rl = mw::ratelimit::RateLimit::new(20);

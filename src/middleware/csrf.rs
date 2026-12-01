@@ -10,14 +10,15 @@ use crate::{auth::token, cookies};
 
 pub const CSRF_COOKIE: &str = "fondasi_csrf";
 
-/// Token CSRF request ini (diisi ensure_token, dibaca template).
+/// This request's CSRF token (populated by ensure_token, read by templates).
 #[derive(Clone)]
 pub struct CsrfToken(pub String);
 
-/// Satu middleware untuk dua mode (mirror nosurf fondasi):
-/// - selalu: pastikan cookie token ada + masukkan ke extensions.
-/// - bila `enforce` (prod): POST/PUT/PATCH/DELETE wajib bawa token yang
-///   sama via form `csrf_token` atau header `x-csrf-token`, else 400.
+/// One middleware for two modes (mirrors fondasi's nosurf setup):
+/// - always: ensure the token cookie exists + put it in extensions.
+/// - when `enforce` (prod): POST/PUT/PATCH/DELETE must carry the matching
+///   token via the `csrf_token` form field or the `x-csrf-token` header,
+///   otherwise 400.
 pub async fn csrf(State(enforce): State<bool>, mut req: Request, next: Next) -> Response {
     let token = cookies::get(req.headers(), CSRF_COOKIE).unwrap_or_else(|| token::new_token().0);
     req.extensions_mut().insert(CsrfToken(token.clone()));
@@ -30,7 +31,7 @@ pub async fn csrf(State(enforce): State<bool>, mut req: Request, next: Next) -> 
             .is_some_and(|v| v == token);
         let mut body_ok = false;
         if !header_ok {
-            // baca body untuk cek field form, lalu kembalikan utuh.
+            // read the body to check the form field, then restore it intact.
             let body = std::mem::replace(req.body_mut(), Body::from(""));
             match axum::body::to_bytes(body, 1024 * 1024).await {
                 Ok(b) => {
@@ -50,7 +51,7 @@ pub async fn csrf(State(enforce): State<bool>, mut req: Request, next: Next) -> 
     }
 
     let mut resp = next.run(req).await;
-    // Set-Cookie selalu (HttpOnly; template baca dari extensions, bukan JS).
+    // Always set the cookie (HttpOnly; templates read it from extensions, not JS).
     if let Ok(v) = axum::http::HeaderValue::from_str(&cookies::set_cookie(
         CSRF_COOKIE,
         &token,
@@ -88,21 +89,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dev_bebas_tanpa_token() {
+    async fn dev_allows_without_token() {
         let resp = app(false).oneshot(Request::builder().uri("/").method("POST").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(token_of(&resp).is_some());
     }
 
     #[tokio::test]
-    async fn prod_tolak_tanpa_token() {
+    async fn prod_rejects_without_token() {
         let resp = app(true).oneshot(Request::builder().uri("/").method("POST").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
-    async fn prod_terima_header_dan_form() {
-        // cookie dulu
+    async fn prod_accepts_header_and_form() {
+        // get the cookie first
         let resp = app(true).oneshot(Request::builder().uri("/").body(Body::empty()).unwrap()).await.unwrap();
         let tok = token_of(&resp).unwrap();
         let r = Request::builder().uri("/").method("POST").header("x-csrf-token", &tok).header("cookie", format!("{CSRF_COOKIE}={tok}")).body(Body::empty()).unwrap();
@@ -110,8 +111,8 @@ mod tests {
         let body = format!("email=a%40b.c&csrf_token={tok}");
         let r = Request::builder().uri("/").method("POST").header("cookie", format!("{CSRF_COOKIE}={tok}")).header("content-type", "application/x-www-form-urlencoded").body(Body::from(body)).unwrap();
         assert_eq!(app(true).oneshot(r).await.unwrap().status(), StatusCode::OK);
-        // token salah
-        let r = Request::builder().uri("/").method("POST").header("cookie", format!("{CSRF_COOKIE}={tok}")).body(Body::from("csrf_token=salah")).unwrap();
+        // wrong token
+        let r = Request::builder().uri("/").method("POST").header("cookie", format!("{CSRF_COOKIE}={tok}")).body(Body::from("csrf_token=wrong")).unwrap();
         assert_eq!(app(true).oneshot(r).await.unwrap().status(), StatusCode::BAD_REQUEST);
     }
 }

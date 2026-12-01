@@ -12,9 +12,9 @@ struct Bucket {
     reset: Instant,
 }
 
-/// RateLimit fixed-window per IP (mirror fondasi: anti brute-force login).
-/// In-memory, cukup untuk single-instance. Tidak pakai X-Forwarded-For
-/// (bisa di-spoof) — pakai peer addr apa adanya.
+/// Fixed-window per-IP rate limit (mirrors fondasi: anti login brute-force).
+/// In-memory, enough for a single instance. Ignores X-Forwarded-For
+/// (spoofable) — uses the peer address as-is.
 #[derive(Clone)]
 pub struct RateLimit {
     max: u32,
@@ -64,7 +64,7 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn batas_dan_reset() {
+    async fn limit_and_reset() {
         use axum::extract::State;
         let rl = RateLimit::new(2);
         let app = Router::new().route("/", get(|| async { "ok" })).layer(axum::middleware::from_fn_with_state(rl, |State(s): State<RateLimit>, req: Request, next: Next| async move { s.layer(req, next).await }));
@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn sweep_hapus_kedaluwarsa() {
+    fn sweep_removes_expired() {
         let mut m = HashMap::new();
         let now = Instant::now();
         m.insert("old".into(), Bucket { count: 9, reset: now - Duration::from_secs(1) });

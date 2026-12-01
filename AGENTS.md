@@ -1,32 +1,32 @@
-# AGENTS.md — fondasi-rust (mirror fondasi Go)
+# AGENTS.md — fondasi-rust (mirrors fondasi Go)
 
-## Perintah
-- Dev foreground: `just dev` (cargo watch, Ctrl+C berhenti).
-- Agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), cek `just dev-status`, log `just dev-logs`, stop `just dev-stop`.
-- JANGAN jalan dua-duanya: guard dua arah (dev-bg menolak bila port dipakai manusia; dev menolak bila lock agent hidup).
-- Test: `cargo test` harus hijau + `cargo clippy --all-targets --tests -- -D warnings` bersih sebelum selesai.
+## Commands
+- Dev foreground: `just dev` (cargo watch, Ctrl+C stops).
+- Agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`.
+- NEVER run both at once: two-way guard (dev-bg refuses when a human occupies the port; dev refuses when the agent lock is live).
+- Test: `cargo test` must be green + `cargo clippy --all-targets --tests -- -D warnings` clean before finishing.
 
-## Struktur
+## Structure
 - `src/main.rs` — entry: load config → validate → migrate → purge → serve + graceful shutdown.
-- `src/config.rs` — env; `validate()` menolak prod tanpa email asli / BASE_URL localhost.
-- `src/db.rs` — pool r2d2 (25) + `with_init` pragmas **per koneksi** (jangan Exec loop — hanya kena koneksi random, pelajaran best-framework).
-- `src/db/<domain>.rs` — SATU fungsi typed per query, SQL mentah (pola dulak, BUKAN sqlc). Query baru = fungsi baru + test di file yang sama.
-- `src/handler/routes` via `handler::router()` — dipakai main + test, tidak boleh drift.
-- `templates/*.html` — askama; panggil fungsi Rust boleh (`crate::assets::path`), CSS plain tanpa build step kecuali build.rs hashing.
-- `build.rs` — NAMA PLAIN di dev, hashed + manifest HANYA saat release (`PROFILE` check, cermin fondasi: dev gampang dibaca, tanpa hash basi). WAJIB `cargo:rerun-if-changed=templates` (cargo tidak tahu askama baca .html — tanpa ini binary basi!).
+- `src/config.rs` — env; `validate()` rejects prod without a real email / localhost BASE_URL.
+- `src/db.rs` — r2d2 pool (25) + `with_init` pragmas **per connection** (no Exec loop — that only hits a random connection, lesson from best-framework).
+- `src/db/<domain>.rs` — ONE typed function per query, raw SQL (dulak pattern, NOT sqlc). New query = new function + test in the same file.
+- `src/handler/routes` via `handler::router()` — shared by main + tests, must not drift.
+- `templates/*.html` — askama; calling Rust functions is allowed (`crate::assets::path`), plain CSS with no build step except build.rs hashing.
+- `build.rs` — PLAIN names in dev, hashed + manifest ONLY on release (`PROFILE` check, mirrors fondasi: dev stays readable, no stale hashes). MUST have `cargo:rerun-if-changed=templates` (cargo doesn't know askama reads .html — without this the binary goes stale!).
 
-## Auth flows (jangan rusak)
-- Register/login/logout: cookie `fondasi_session`, `Secure` hanya bila prod + TLS langsung/proxy `X-Forwarded-Proto: https`.
-- Verifikasi email default on (`REQUIRE_EMAIL_VERIFICATION=false` = auto-login). Token 24 jam single-use; login diblokir bila belum verifikasi.
-- Forgot selalu sukses (anti-enumerasi); reset token SHA256 1 jam single-use; ganti password = hapus semua sesi.
-- CSRF aktif HANYA di prod (`enforce` flag); test prod via app env=prod + expect 400.
+## Auth flows (do not break)
+- Register/login/logout: `fondasi_session` cookie, `Secure` only when prod + direct TLS/proxy `X-Forwarded-Proto: https`.
+- Email verification on by default (`REQUIRE_EMAIL_VERIFICATION=false` = auto-login). 24-hour single-use token; login is blocked until verified.
+- Forgot always succeeds (anti-enumeration); SHA256 reset token, 1h expiry, single-use; password change = delete all sessions.
+- CSRF active ONLY in prod (`enforce` flag); test prod via app env=prod + expect 400.
 
 ## Testing
-- Unit per modul (db, mail dgn fake SMTP/HTTP server, middleware) + E2E handler via oneshot (`handler::testsupport::T`: register→verify→login, cookies otomatis).
-- DB test = file temp per test (`test_pool`), JANGAN `:memory:` (tiap koneksi pool = DB beda).
-- `cargo test` 34 hijau saat ini; tambah test untuk tiap cabang baru.
+- Unit per module (db, mail with fake SMTP/HTTP server, middleware) + handler E2E via oneshot (`handler::testsupport::T`: register→verify→login, automatic cookies).
+- Test DB = temp file per test (`test_pool`), NEVER `:memory:` (each pool connection = a different DB).
+- `cargo test` is 34 green right now; add a test for every new branch.
 
 ## Deploy
-- Ikuti `prompts/*.txt` persis (systemd, backup dulu, cron purge+backup harian).
-- Migrations di-embed (refinery) — tidak ada folder migrations di server.
-- Static dir ikut di-copy (hashed + manifest dari build.rs).
+- Follow `prompts/*.txt` exactly (systemd, back up first, daily purge+backup cron).
+- Migrations are embedded (refinery) — no migrations folder on the server.
+- Static dir is copied along (hashed + manifest from build.rs).

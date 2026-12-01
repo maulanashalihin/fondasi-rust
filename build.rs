@@ -1,12 +1,12 @@
 //! Build script: hash static/* -> hashed copies + manifest.json.
-//! Mirror fondasi `scripts/dev assets`: plain names in source control,
+//! Mirrors fondasi `scripts/dev assets`: plain names in source control,
 //! hashed names + manifest at build time. Templates call
-//! `crate::assets::path()` so HTML otomatis pakai URL hashed.
+//! `crate::assets::path()` so HTML automatically uses hashed URLs.
 use std::collections::HashMap;
 
-/// Mirror fondasi `scripts/dev assets`: NAMA PLAIN di dev, hashed +
-/// manifest HANYA untuk production build (cargo build --release).
-/// Dev pakai nama polos agar gampang dibaca/debug, tanpa hash basi.
+/// Mirrors fondasi `scripts/dev assets`: PLAIN names in dev, hashed +
+/// manifest ONLY for production builds (cargo build --release).
+/// Dev uses plain names for easy reading/debugging, no stale hashes.
 fn main() {
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
@@ -18,12 +18,12 @@ fn main() {
     println!("cargo:rerun-if-changed=templates");
 
     if profile != "release" {
-        // dev: pastikan tidak ada sisa hash dari build release sebelumnya
+        // dev: make sure no hashed leftovers remain from a previous release build
         let _ = std::fs::remove_file(&manifest_path);
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for e in entries.flatten() {
                 let n = e.file_name().to_string_lossy().into_owned();
-                // file hash = <nama>.<hex>.<ext>; sumber cuma satu titik
+                // hashed file = <name>.<hex>.<ext>; sources have a single dot
                 if n.matches('.').count() >= 2 && n != "manifest.json" {
                     let _ = std::fs::remove_file(e.path());
                 }

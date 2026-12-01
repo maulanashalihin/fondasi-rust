@@ -1,7 +1,7 @@
 use axum::http::HeaderMap;
 
-/// Ambil cookie dari header Cookie. Cukup untuk kebutuhan kita
-/// (satu cookie per nama, tanpa atribut canggih).
+/// Read a cookie from the Cookie header. Good enough for our needs
+/// (one cookie per name, no fancy attributes).
 pub fn get(headers: &HeaderMap, name: &str) -> Option<String> {
     let prefix = format!("{name}=");
     for h in headers.get_all(axum::http::header::COOKIE).iter() {
@@ -15,7 +15,7 @@ pub fn get(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
-/// Bangun nilai header Set-Cookie. `attrs` misal "Path=/; HttpOnly".
+/// Build a Set-Cookie header value. `attrs` e.g. "Path=/; HttpOnly".
 pub fn set_cookie(name: &str, value: &str, attrs: &str) -> String {
     format!("{name}={value}; {attrs}")
 }

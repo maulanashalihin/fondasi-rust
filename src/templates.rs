@@ -2,7 +2,7 @@ use askama::Template;
 
 use crate::middleware::flash::Flash;
 
-/// Konteks halaman; mirror fondasi Layout(title, desc, user, csrf, flash).
+/// Page context; mirrors fondasi Layout(title, desc, user, csrf, flash).
 pub struct Ctx {
     pub title: &'static str,
     pub desc: &'static str,
@@ -28,7 +28,7 @@ pub struct FlashMsg {
     pub msg: String,
 }
 
-// askama butuh field pub; Flash middleware -> FlashMsg template.
+// askama needs pub fields; Flash middleware -> FlashMsg template.
 impl From<Flash> for FlashMsg {
     fn from(f: Flash) -> Self {
         Self { kind: f.kind, msg: f.msg }

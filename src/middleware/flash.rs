@@ -10,8 +10,8 @@ use crate::cookies;
 
 const FLASH_COOKIE: &str = "fondasi_flash";
 
-/// Flash sekali-baca (mirror fondasi flash.Load): dibaca dari cookie,
-/// dimasukkan ke extensions, cookie-nya dihapus di respons.
+/// Single-read flash (mirrors fondasi flash.Load): read from the cookie,
+/// placed into extensions, and cleared on the response.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flash {
     pub kind: String,
@@ -40,7 +40,7 @@ pub async fn load_flash(mut req: Request, next: Next) -> Response {
     resp
 }
 
-/// Pasang flash untuk respons berikutnya (encode base64url "kind|msg").
+/// Set a flash for the next response (base64url-encoded "kind|msg").
 pub fn set_flash(headers: &mut axum::http::HeaderMap, kind: &str, msg: &str) {
     let v = URL_SAFE_NO_PAD.encode(format!("{kind}|{msg}"));
     if let Ok(hv) = axum::http::HeaderValue::from_str(&cookies::set_cookie(
@@ -63,7 +63,7 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn roundtrip_dan_hapus() {
+    async fn roundtrip_and_clear() {
         async fn h(req: Request) -> String {
             match current(&req) {
                 Some(f) => format!("{}:{}", f.kind, f.msg),
@@ -71,20 +71,20 @@ mod tests {
             }
         }
         let app = Router::new().route("/", get(h)).layer(axum::middleware::from_fn(load_flash));
-        // tanpa cookie -> none, tetap ada header penghapus
+        // without cookie -> none, still sets the clearing header
         let resp = app.clone().oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         let b = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
         assert_eq!(&b[..], b"none");
-        // pasang lalu baca
+        // set then read
         let mut headers = axum::http::HeaderMap::new();
-        set_flash(&mut headers, "success", "halo dunia");
+        set_flash(&mut headers, "success", "hello world");
         let cookie = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().to_string();
         let val = cookie.split(';').next().unwrap().to_string();
         let req = Request::builder().uri("/").header(header::COOKIE, val).body(axum::body::Body::empty()).unwrap();
         let resp = app.oneshot(req).await.unwrap();
         let cleared = resp.headers().get_all(header::SET_COOKIE).iter().any(|v| v.to_str().unwrap().contains("Max-Age=0"));
-        assert!(cleared, "flash harus dihapus setelah dibaca");
+        assert!(cleared, "flash must be cleared after being read");
         let b = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
-        assert_eq!(&b[..], b"success:halo dunia");
+        assert_eq!(&b[..], b"success:hello world");
     }
 }

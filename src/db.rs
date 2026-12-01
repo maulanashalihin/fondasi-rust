@@ -73,8 +73,8 @@ pub mod testutil {
 
     static N: AtomicU64 = AtomicU64::new(0);
 
-    /// DB file temp per test. Pool WAJIB hidup selama test dipakai.
-    /// Jangan :memory: — tiap koneksi pool = DB yang beda.
+    /// Temp DB file per test. The pool MUST stay alive while the test uses it.
+    /// Never :memory: — each pool connection would be a different DB.
     pub fn test_pool() -> (Pool, r2d2::PooledConnection<r2d2_sqlite::SqliteConnectionManager>) {
         let p = format!(
             "/tmp/fr-test-{}-{}.db",

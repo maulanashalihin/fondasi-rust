@@ -1,6 +1,6 @@
-# fondasi-rust dev lifecycle (mirror fondasi Go scripts/dev UX).
-# Guard dua arah: dev-bg menolak bila port dipakai manusia; dev menolak
-# bila lock agent hidup. Lock: .fondasi/dev.json {"pid":N,"port":P}.
+# fondasi-rust dev lifecycle (mirrors fondasi Go scripts/dev UX).
+# Two-way guard: dev-bg refuses when a human occupies the port; dev refuses
+# when the agent lock is live. Lock: .fondasi/dev.json {"pid":N,"port":P}.
 
 PORT := env("PORT", "8081")
 LOCK := ".fondasi/dev.json"
@@ -19,7 +19,7 @@ dev:
     fi
     cargo watch -q -x run
 
-# detached untuk agent
+# detached for agents
 dev-bg:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -58,6 +58,6 @@ test:
 build:
     cargo build --release
 
-# rebuild CSS dari input (butuh binary tailwind di .tools/ — lihat README)
+# rebuild CSS from input (needs tailwind binary in .tools/ — see README)
 css:
     ./.tools/tailwindcss -i static/input.css -o static/app.css --minify
