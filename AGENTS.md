@@ -13,7 +13,7 @@
 - `src/db/<domain>.rs` — SATU fungsi typed per query, SQL mentah (pola dulak, BUKAN sqlc). Query baru = fungsi baru + test di file yang sama.
 - `src/handler/routes` via `handler::router()` — dipakai main + test, tidak boleh drift.
 - `templates/*.html` — askama; panggil fungsi Rust boleh (`crate::assets::path`), CSS plain tanpa build step kecuali build.rs hashing.
-- `build.rs` — hash static/* -> hashed + manifest.json; WAJIB `cargo:rerun-if-changed=templates` (cargo tidak tahu askama baca .html — tanpa ini binary basi!).
+- `build.rs` — NAMA PLAIN di dev, hashed + manifest HANYA saat release (`PROFILE` check, cermin fondasi: dev gampang dibaca, tanpa hash basi). WAJIB `cargo:rerun-if-changed=templates` (cargo tidak tahu askama baca .html — tanpa ini binary basi!).
 
 ## Auth flows (jangan rusak)
 - Register/login/logout: cookie `fondasi_session`, `Secure` hanya bila prod + TLS langsung/proxy `X-Forwarded-Proto: https`.
