@@ -1,0 +1,11 @@
+.git
+.env
+deploy.env
+/target/
+data/
+.fondasi/
+static/manifest.json
+static/*.*.*
+lcov.info
+.tools/
+.DS_Store

@@ -270,6 +270,7 @@ over SSH:
 | target | first deploy | routine update |
 |---|---|---|
 | bare VPS (systemd) | `prompts/deploy-systemd.txt` | `prompts/update-systemd.txt` |
+| single container | `prompts/deploy-docker.txt` | `prompts/update-docker.txt` |
 | HTTPS afterwards | Cloudflare or Caddy in front | — |
 
 You need: a VPS with SSH access, this repo pushed to GitHub, and

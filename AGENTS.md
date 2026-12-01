@@ -93,6 +93,6 @@ Same 6 steps every time. Example: CRUD posts.
 
 ## Deploy
 
-- Follow `prompts/*.txt` exactly (systemd, back up first, daily purge+backup cron).
+- Follow `prompts/*.txt` exactly (systemd or Docker, back up first, daily purge+backup cron).
 - Migrations are embedded (refinery) — no migrations folder on the server.
 - Static dir is copied along (hashed + manifest from build.rs).
