@@ -23,11 +23,11 @@ pub fn routes() -> Router<AppState> {
         .route("/verify-resend", get(verify_resend_page).post(verify_resend_post))
 }
 
-type Resp = (StatusCode, HeaderMap, String);
+type Resp = (StatusCode, HeaderMap, Html<String>);
 
 fn redirect(loc: &str, mut headers: HeaderMap) -> Resp {
     headers.insert(header::LOCATION, loc.parse().unwrap());
-    (StatusCode::SEE_OTHER, headers, String::new())
+    (StatusCode::SEE_OTHER, headers, Html(String::new()))
 }
 
 fn page(title: &'static str, desc: &'static str, ctx: &Ctx, body: String) -> axum::response::Response {
@@ -92,11 +92,11 @@ async fn register_post(
     let mut headers = HeaderMap::new();
     if f.email.is_empty() || f.password.len() < 8 {
         let b = templates::s(templates::RegisterT { err: "email required + password min 8".into(), csrf: ctx.csrf.clone() });
-        return (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "register", ""), b));
+        return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
     }
     let hash = match auth::password::hash(&f.password) {
         Ok(h) => h,
-        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, headers, "hash fail".into()),
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("hash fail".to_string())),
     };
     let pool = s.pool.clone();
     let email = f.email.clone();
@@ -106,7 +106,7 @@ async fn register_post(
         Ok(id) => id,
         Err(_) => {
             let b = templates::s(templates::RegisterT { err: "email already taken".into(), csrf: ctx.csrf.clone() });
-            return (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "register", ""), b));
+            return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
         }
     };
     if !s.cfg.require_email_verification {
@@ -164,7 +164,7 @@ async fn login_post(
     let mut headers = HeaderMap::new();
     let fail = |c: &Ctx, msg: &str| {
         let b = templates::s(templates::LoginT { err: msg.into(), csrf: ctx.csrf.clone() });
-        (StatusCode::OK, HeaderMap::new(), templates::page(&ctx_of(c, "login", ""), b))
+        (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(c, "login", ""), b)))
     };
     let pool = s.pool.clone();
     let email = f.email.clone();
@@ -235,7 +235,7 @@ async fn forgot_post(
         let _ = s.mail.send(&f.email, "Reset your fondasi password", &html, &link);
     }
     let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
-    (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "forgot", ""), b))
+    (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "forgot", ""), b)))
 }
 
 async fn reset_page(axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>, req: Request) -> axum::response::Response {
@@ -260,7 +260,7 @@ async fn reset_post(
     let mut headers = HeaderMap::new();
     let bad = |c: &Ctx, msg: &str| {
         let b = templates::s(templates::ResetT { err: msg.into(), token: f.token.clone(), csrf: ctx.csrf.clone() });
-        (StatusCode::OK, HeaderMap::new(), templates::page(&ctx_of(c, "reset", ""), b))
+        (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(c, "reset", ""), b)))
     };
     if f.password.len() < 8 || f.token.is_empty() {
         return bad(&ctx, "invalid token/password");
@@ -274,7 +274,7 @@ async fn reset_post(
     };
     let hash = match auth::password::hash(&f.password) {
         Ok(h) => h,
-        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, headers, "hash fail".into()),
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("hash fail".to_string())),
     };
     let pool2 = s.pool.clone();
     let h2 = auth::token::hash_token(&f.token);
@@ -303,11 +303,11 @@ async fn verify(
     let raw = q.get("token").cloned().unwrap_or_default();
     let bad = |_req: &Request| {
         let b = templates::s(templates::VerifyT { err: "link expired or already used — request a new one below".into(), csrf: ctx.csrf.clone() });
-        (StatusCode::OK, HeaderMap::new(), templates::page(&ctx_of(&ctx, "verify", ""), b))
+        (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(&ctx, "verify", ""), b)))
     };
     if raw.is_empty() {
         let b = templates::s(templates::VerifyT { err: "missing token".into(), csrf: ctx.csrf.clone() });
-        return (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "verify", ""), b));
+        return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "verify", ""), b)));
     }
     let pool = s.pool.clone();
     let h = auth::token::hash_token(&raw);
@@ -367,7 +367,7 @@ async fn verify_resend_post(
         }
     }
     let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
-    (StatusCode::OK, headers, templates::page(&ctx_of(&ctx, "verify", ""), b))
+    (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "verify", ""), b)))
 }
 
 #[cfg(test)]
