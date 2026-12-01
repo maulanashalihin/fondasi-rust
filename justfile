@@ -57,3 +57,7 @@ test:
 
 build:
     cargo build --release
+
+# rebuild CSS dari input (butuh binary tailwind di .tools/ — lihat README)
+css:
+    ./.tools/tailwindcss -i static/input.css -o static/app.css --minify

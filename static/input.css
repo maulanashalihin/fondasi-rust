@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+@layer base {
+	/* Tailwind v4 preflight sets buttons to cursor:default.
+	   Restore the pointer affordance (disabled keeps default). */
+	button:not(:disabled) {
+		cursor: pointer;
+	}
+}

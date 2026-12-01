@@ -6,3 +6,5 @@ data/
 static/manifest.json
 static/*.*.*
 !static/app.css
+
+.tools/

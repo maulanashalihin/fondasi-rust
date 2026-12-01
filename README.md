@@ -32,6 +32,11 @@ cp .env.example .env
 just dev   # http://localhost:8081 (cargo watch reload)
 ```
 
+CSS pakai Tailwind (mirror fondasi): sumber `static/input.css`, output
+`static/app.css` (ter-commit, tanpa build step). Edit lalu:
+`just css` (butuh ` .tools/tailwindcss`, unduh standalone dari
+tailwindcss releases bila belum ada).
+
 ## auth
 
 register / login / logout / forgot / reset (SHA256 token, 1h expiry,
