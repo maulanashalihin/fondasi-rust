@@ -3,6 +3,8 @@
 {% if desc != "" %}<meta name="description" content="{{ desc }}"/>{% endif %}
 <meta name="csrf-token" content="{{ csrf }}"/>
 <title>{{ title }} — fondasi</title>
+<script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+" crossorigin="anonymous"></script>
+<script defer src="https://unpkg.com/alpinejs@3.17.5/dist/cdn.min.js" integrity="sha384-FYLKjwG3aohNhNZoVG8sY5ntunm+MqylL90Q+rT3OM7AwV9/BKFjk/RjoIpIgsI" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="{{ crate::assets::path("app.css") }}"/>
 </head><body class="min-h-screen bg-gray-50 text-gray-900">
 <nav class="border-b bg-white"><div class="mx-auto max-w-3xl flex gap-4 p-4 items-center">
