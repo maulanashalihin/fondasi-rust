@@ -3,6 +3,7 @@ use rusqlite::params;
 use std::sync::Arc;
 
 pub mod models;
+pub mod notes;
 pub mod purge;
 pub mod resets;
 pub mod sessions;

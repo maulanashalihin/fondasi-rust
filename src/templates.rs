@@ -91,3 +91,37 @@ pub struct TodoItem {
     pub title: String,
     pub done: bool,
 }
+
+#[derive(Template)]
+#[template(path = "notes.html")]
+pub struct NotesT {
+    pub csrf: String,
+    pub q: String,
+    pub list: String,
+    pub is_empty: bool,
+    pub page: i64,
+    pub total_pages: i64,
+    pub base: String,
+}
+
+#[derive(Template)]
+#[template(path = "notes_list.html")]
+pub struct NoteListT {
+    pub items: Vec<NoteItem>,
+}
+
+#[derive(Template)]
+#[template(path = "notes_edit.html")]
+pub struct NoteEditT {
+    pub csrf: String,
+    pub id: i64,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Clone)]
+pub struct NoteItem {
+    pub id: i64,
+    pub title: String,
+    pub body: String,
+}

@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod todos;
+pub mod notes;
 #[cfg(test)]
 pub mod testsupport;
 
@@ -100,6 +101,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(home))
         .merge(auth::routes())
         .merge(todos::routes().route_layer(middleware::from_fn(require_auth)))
+        .merge(notes::routes().route_layer(middleware::from_fn(require_auth)))
         .layer(middleware::from_fn(mw::flash::load_flash))
         .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
         .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
