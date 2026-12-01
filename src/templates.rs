@@ -29,9 +29,9 @@ pub struct FlashMsg {
 }
 
 // askama butuh field pub; Flash middleware -> FlashMsg template.
-impl From<&Flash> for FlashMsg {
-    fn from(f: &Flash) -> Self {
-        Self { kind: f.kind.clone(), msg: f.msg.clone() }
+impl From<Flash> for FlashMsg {
+    fn from(f: Flash) -> Self {
+        Self { kind: f.kind, msg: f.msg }
     }
 }
 
@@ -44,7 +44,7 @@ pub fn page(ctx: &Ctx, body: String) -> String {    Layout {
         desc: ctx.desc,
         user: ctx.user.clone(),
         csrf: ctx.csrf.clone(),
-        flash: ctx.flash.as_ref().map(FlashMsg::from),
+        flash: ctx.flash.clone().map(FlashMsg::from),
         body,
     }
     .render()
@@ -67,3 +67,27 @@ frag!(LoginT, "login.html" { err: String, csrf: String });
 frag!(ForgotT, "forgot.html" { sent: bool, csrf: String });
 frag!(ResetT, "reset.html" { err: String, token: String, csrf: String });
 frag!(VerifyT, "verify.html" { err: String, csrf: String });
+
+#[derive(Template)]
+#[template(path = "todos.html")]
+pub struct TodosT {
+    pub csrf: String,
+    pub list: String,
+    pub is_empty: bool,
+    pub page: i64,
+    pub total_pages: i64,
+}
+
+#[derive(Template)]
+#[template(path = "todos_list.html")]
+pub struct TodoListT {
+    pub csrf: String,
+    pub items: Vec<TodoItem>,
+}
+
+#[derive(Clone)]
+pub struct TodoItem {
+    pub id: i64,
+    pub title: String,
+    pub done: bool,
+}

@@ -1,4 +1,7 @@
 pub mod auth;
+pub mod todos;
+#[cfg(test)]
+pub mod testsupport;
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -96,10 +99,19 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/", get(home))
         .merge(auth::routes())
+        .merge(todos::routes().route_layer(middleware::from_fn(require_auth)))
         .layer(middleware::from_fn(mw::flash::load_flash))
         .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
         .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
         .with_state(state)
+}
+
+async fn require_auth(req: Request, next: middleware::Next) -> impl IntoResponse {
+    if req.extensions().get::<mw::session::User>().is_some() {
+        next.run(req).await
+    } else {
+        (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/login")], String::new()).into_response()
+    }
 }
 
 async fn home(req: Request) -> impl IntoResponse {

@@ -6,6 +6,7 @@ pub mod models;
 pub mod purge;
 pub mod resets;
 pub mod sessions;
+pub mod todos;
 pub mod users;
 pub mod verifications;
 
