@@ -2,7 +2,7 @@
 # Guard dua arah: dev-bg menolak bila port dipakai manusia; dev menolak
 # bila lock agent hidup. Lock: .fondasi/dev.json {"pid":N,"port":P}.
 
-PORT := env("PORT", "8080")
+PORT := env("PORT", "8081")
 LOCK := ".fondasi/dev.json"
 LOG  := ".fondasi/dev.log"
 

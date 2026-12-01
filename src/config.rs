@@ -31,9 +31,9 @@ fn get_bool(k: &str, def: bool) -> bool {
 impl Config {
     pub fn load() -> Self {
         Self {
-            port: get("PORT", "8080"),
+            port: get("PORT", "8081"),
             db_path: get("DB_PATH", "./data/app.db"),
-            base_url: get("BASE_URL", "http://localhost:8080"),
+            base_url: get("BASE_URL", "http://localhost:8081"),
             env: get("APP_ENV", "dev"),
             email_driver: get("EMAIL_DRIVER", "log"),
             from_email: get("FROM_EMAIL", "noreply@example.com"),
@@ -55,7 +55,7 @@ impl Config {
             return Err("refusing to boot: APP_ENV=prod with EMAIL_DRIVER=log drops all outgoing mail (password resets go nowhere) — set EMAIL_DRIVER to smtp, resend, or cloudflare".to_string());
         }
         if self.env == "prod"
-            && (self.base_url.is_empty() || self.base_url == "http://localhost:8080")
+            && (self.base_url.is_empty() || self.base_url == "http://localhost:8081")
         {
             return Err("refusing to boot: APP_ENV=prod needs a real https BASE_URL".to_string());
         }
