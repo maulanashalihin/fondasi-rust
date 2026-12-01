@@ -8,11 +8,25 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # for Codecov OIDC upload
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: llvm-tools-preview, clippy
       - run: cargo test --locked
+      - name: coverage (llvm-cov)
+        run: |
+          cargo install cargo-llvm-cov --locked
+          cargo llvm-cov --all-targets --locked --lcov --output-path lcov.info
+      - name: upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          files: lcov.info
+          token: ${{ secrets.CODECOV_TOKEN }}
+          use_oidc: true
+          fail_ci_if_error: false
       - run: cargo clippy --all-targets --tests -- -D warnings
       - run: cargo build --release

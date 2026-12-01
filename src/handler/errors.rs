@@ -29,7 +29,7 @@ async fn not_found(req: axum::extract::Request) -> impl IntoResponse {
 async fn security_txt() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        "Contact: https://github.com/maulanashalihin/fondasi/security/advisories/new\nExpires: 2030-01-01T00:00:00Z\nPreferred-Languages: en\n",
+        "Contact: https://github.com/maulanashalihin/fondasi-rust/security/advisories/new\nExpires: 2030-01-01T00:00:00Z\nPreferred-Languages: en\n",
     )
 }
 

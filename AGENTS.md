@@ -1,32 +1,98 @@
 # AGENTS.md — fondasi-rust (mirrors fondasi Go)
 
+Guidelines for AI coding agents working on this repository.
+
+## Stack
+
+- **Rust 1.85** — axum 0.8 router, rusqlite (bundled, no system libs) + r2d2 pool (25).
+- **askama + HTMX + Alpine.js** — type-checked server templates, hypermedia partials, tiny client interactivity.
+- **refinery** — migrations in `migrations/` (`V1__init.sql` style), embedded in the binary (no codegen, no `make gen` step).
+- **argon2** (RustCrypto, same PHC as Go: `$argon2id$v=19$m=65536,t=3,p=1`); DB sessions + HttpOnly cookies.
+- **dulak pattern, NOT sqlc**: `src/db/<domain>.rs` holds ONE typed function per query over raw SQL. New query = new function + test in the same file.
+
+## Layout
+
+```
+src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
+src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*)
+src/db.rs          # open + migrate; blocking() helper; Pool type
+src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes, purge (never edit by hand: there is no gen/ dir at all)
+src/auth/          # argon2 hash/verify, session + reset tokens
+src/cookies.rs     # cookie parsing helpers
+src/mail.rs        # drivers: log | smtp | resend | cloudflare
+src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in dev
+src/templates.rs   # Ctx + askama template structs (one per page/partial)
+src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
+src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
+migrations/        # refinery: V{n}__{name}.sql
+templates/         # *.html: layout + pages + _list partials (askama, compiled)
+static/            # input.css (source), app.css (built, committed), favicon.svg; manifest.json release-only
+justfile           # dev lifecycle (cargo watch wrapper)
+```
+
 ## Commands
+
 - Dev foreground: `just dev` (cargo watch, Ctrl+C stops).
-- Agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`.
+- Agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`.
 - NEVER run both at once: two-way guard (dev-bg refuses when a human occupies the port; dev refuses when the agent lock is live).
 - Test: `cargo test` must be green + `cargo clippy --all-targets --tests -- -D warnings` clean before finishing.
 
-## Structure
-- `src/main.rs` — entry: load config → validate → migrate → purge → serve + graceful shutdown.
-- `src/config.rs` — env; `validate()` rejects prod without a real email / localhost BASE_URL.
-- `src/db.rs` — r2d2 pool (25) + `with_init` pragmas **per connection** (no Exec loop — that only hits a random connection, lesson from best-framework).
-- `src/db/<domain>.rs` — ONE typed function per query, raw SQL (dulak pattern, NOT sqlc). New query = new function + test in the same file.
-- `src/handler/routes` via `handler::router()` — shared by main + tests, must not drift.
-- `templates/*.html` — askama; calling Rust functions is allowed (`crate::assets::path`), plain CSS with no build step except build.rs hashing.
-- `build.rs` — PLAIN names in dev, hashed + manifest ONLY on release (`PROFILE` check, mirrors fondasi: dev stays readable, no stale hashes). MUST have `cargo:rerun-if-changed=templates` (cargo doesn't know askama reads .html — without this the binary goes stale!).
+## Dev server
+
+- **DO NOT restart manually after editing `*.rs`/`*.html`/`*.css`/`*.svg`** — cargo watch auto-rebuilds + restarts. Wait 2-3 seconds, then `just dev-status` to confirm.
+- **Manual restart ONLY when:** (1) server crash/hang, (2) `.env`/env changed (env is read at startup), (3) files outside the code scope changed.
+- **Fresh DB:** there is no `dev-reset` recipe — stop the server, delete `data/app.db*`, start again (migrations re-run).
 
 ## Auth flows (do not break)
+
 - Register/login/logout: `fondasi_session` cookie, `Secure` only when prod + direct TLS/proxy `X-Forwarded-Proto: https`.
 - Email verification on by default (`REQUIRE_EMAIL_VERIFICATION=false` = auto-login). 24-hour single-use token; login is blocked until verified.
 - Forgot always succeeds (anti-enumeration); SHA256 reset token, 1h expiry, single-use; password change = delete all sessions.
 - CSRF active ONLY in prod (`enforce` flag); test prod via app env=prod + expect 400.
+- Rate limit: 20 req/min per IP on auth routes (anti login brute-force).
+
+## Forms, CSRF, flash (required for every new page)
+
+- Every `method=POST` `<form>` MUST include `<input type="hidden" name="csrf_token" value="{{ csrf }}"/>` (prod rejects without it → 400). Bare `hx-post` buttons without a form must send the `x-csrf-token` header instead (the token is exposed via `<meta name="csrf-token">` in layout).
+- New pages build `templates::Ctx { title, desc, user, csrf, flash }` and render with `templates::page(&ctx, body)`; handlers get all of it from the `Ctx` extractor (`user`/`csrf`/`flash` + headers for cookies and TLS detection).
+- Read-once messages: `mw::flash::set_flash(&mut headers, "success"|"error"|"info", msg)` BEFORE redirect; rendered automatically by the flash block in layout. Never pass messages via query params.
+- Never call rusqlite directly on an async worker (it stalls the reactor) — always go through `db::blocking(&pool, |c| ...)`.
+
+## HTMX vs Alpine (decision rule)
+
+- **HTMX (default):** anything needing the server — form submits, DB search/filter, pagination (`?page=N`), toggles/deletes, partial loads (`todos_list`), polling. Rule of thumb: *touches the database or needs fresh HTML from the server → HTMX.*
+- **Alpine.js (sprinkles only):** purely local UI state with no round-trip — dropdowns, modals, tabs, show/hide, dismissible alerts, confirm dialogs, character counters. Rule: *no server data + nothing to persist → Alpine.*
+- **Never:** render lists from client-side JSON fetch (duplicates the partials — use HTMX partials), client-side routing, or business logic / security-relevant validation in Alpine (validate server-side; Alpine is progressive enhancement only). No `onclick="..."` attributes and no inline `<script>` blocks — both are blocked by our Content-Security-Policy; use external files + `hx-on:` handlers instead.
 
 ## Testing
-- Unit per module (db, mail with fake SMTP/HTTP server, middleware) + handler E2E via oneshot (`handler::testsupport::T`: register→verify→login, automatic cookies).
-- Test DB = temp file per test (`test_pool`), NEVER `:memory:` (each pool connection = a different DB).
-- `cargo test` is 34 green right now; add a test for every new branch.
+
+- `cargo test` must be green + `cargo clippy --all-targets --tests -- -D warnings` clean before finishing.
+- Harness is `handler::testsupport::T` (mirrors Go's `newTestApp`): `T::login(email)` = register→verify→login with automatic cookie jar; `get`/`post`/`hx_post` helpers; `T::anon(&state)` for logged-out cases; `q(&state, sql)` for scalar DB assertions.
+- Tests run in dev mode (CSRF not enforced, so `post()` needs no token). Prod CSRF is tested by swapping `state.cfg` to `env="prod"` + a non-`log` email driver, rebuilding the router, and expecting 400 (see `prod_csrf` in `handler/auth.rs`).
+- Test DB = temp file per test (`test_pool` / `AppState::test_with`), NEVER `:memory:` (each pool connection = a different DB). Static dir is also temp (`AppState.static_dir`).
+- `handler::router()` is shared by main and tests — new routes/middleware are automatically covered, no drift possible.
+- `cargo test` is 34 green right now; new features MUST add tests following the `T` pattern (register → act → assert DB + response, see `todos_ops`/`notes_ops`).
+
+## Adding a feature (example: Posts)
+
+Same 6 steps every time. Example: CRUD posts.
+
+1. **DB**: `migrations/V2__posts.sql` (refinery `V{n}__{name}.sql`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL).
+2. **Handlers**: `src/handler/posts.rs` — handler fns ONLY (take `State<AppState>` + `Ctx`, use `db::blocking`), no route registration.
+3. **Routes**: merge ~5 lines inline in `handler::router()` (the single registry — never create per-file registration, never register elsewhere). One URL namespace per file; wrap private pages with the `require_auth` layer.
+4. **Templates**: `templates/posts.html` (+ `templates/posts_list.html` partial for HTMX swaps). New pages use `templates::Ctx` + `page()`; every POST form gets the hidden `csrf_token` input.
+5. **Tests**: `src/handler/` test using `testsupport::T` (`T::login` → act → assert DB + response, see `todos_ops`).
+6. **Verify**: `cargo clippy --all-targets --tests -- -D warnings`, `cargo test`, manual check on dev server (cargo watch auto-reloads — just wait 2-3s and refresh).
+
+## File splitting rules
+
+- `src/handler/`: one file per domain (`auth.rs`, `todos.rs`, `notes.rs`, `errors.rs`). Split past ±300 lines.
+- `templates/`: one file per domain + `_list` partials for HTMX (`todos.html` vs `todos_list.html`). Full page vs partial: distinct suffixes, never generic names.
+- CSS: source lives only in `static/input.css`; `static/app.css` is build output (committed, rebuilt via `just css`) — never edit it by hand.
+- Production assets: `build.rs` hashes `app.css`/`app.js`/`favicon.svg` → `manifest.json` ONLY on release builds; templates use `assets::path()` so output is plain (dev) or hashed (prod). Hashed files + `manifest.json` are build output — don't commit or edit them. `build.rs` MUST keep `cargo:rerun-if-changed=templates` (cargo doesn't know askama reads `.html` — without this the binary goes stale!).
 
 ## Deploy
+
 - Follow `prompts/*.txt` exactly (systemd, back up first, daily purge+backup cron).
 - Migrations are embedded (refinery) — no migrations folder on the server.
 - Static dir is copied along (hashed + manifest from build.rs).
