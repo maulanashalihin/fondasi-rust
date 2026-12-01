@@ -115,4 +115,14 @@ mod tests {
         let r = Request::builder().uri("/").method("POST").header("cookie", format!("{CSRF_COOKIE}={tok}")).body(Body::from("csrf_token=wrong")).unwrap();
         assert_eq!(app(true).oneshot(r).await.unwrap().status(), StatusCode::BAD_REQUEST);
     }
+
+    #[tokio::test]
+    async fn prod_rejects_unreadable_body() {
+        // A body larger than the 1 MiB inspection limit fails to_bytes -> 400.
+        let resp = app(true).oneshot(Request::builder().uri("/").body(Body::empty()).unwrap()).await.unwrap();
+        let tok = token_of(&resp).unwrap();
+        let big = "a".repeat(1024 * 1024 + 16);
+        let r = Request::builder().uri("/").method("POST").header("cookie", format!("{CSRF_COOKIE}={tok}")).body(Body::from(big)).unwrap();
+        assert_eq!(app(true).oneshot(r).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    }
 }

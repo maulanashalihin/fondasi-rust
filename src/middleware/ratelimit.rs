@@ -89,4 +89,44 @@ mod tests {
         assert!(!m.contains_key("old"));
         assert!(m.contains_key("new"));
     }
+
+    #[tokio::test]
+    async fn sweep_triggers_over_capacity() {
+        use axum::extract::State;
+        let rl = RateLimit::new(1000);
+        {
+            let mut m = rl.buckets.lock().unwrap();
+            let stale = Instant::now() - Duration::from_secs(61);
+            for i in 0..10001 {
+                m.insert(format!("stale-{i}"), Bucket { count: 1, reset: stale });
+            }
+        }
+        let app = Router::new().route("/", get(|| async { "ok" })).layer(axum::middleware::from_fn_with_state(rl.clone(), |State(s): State<RateLimit>, req: Request, next: Next| async move { s.layer(req, next).await }));
+        let mut r = Request::builder().uri("/").body(axum::body::Body::empty()).unwrap();
+        r.extensions_mut().insert(ConnectInfo(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 9)), 1234)));
+        let resp = app.oneshot(r).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let m = rl.buckets.lock().unwrap();
+        assert!(m.len() < 100, "stale buckets should have been swept, len={}", m.len());
+    }
+
+    #[tokio::test]
+    async fn expired_bucket_resets_instead_of_limiting() {
+        use axum::extract::State;
+        let rl = RateLimit::new(2);
+        {
+            let mut m = rl.buckets.lock().unwrap();
+            // At the limit but expired: the next hit must reset, not reject.
+            m.insert("10.0.0.99".to_string(), Bucket { count: 2, reset: Instant::now() - Duration::from_secs(1) });
+        }
+        let app = Router::new().route("/", get(|| async { "ok" })).layer(axum::middleware::from_fn_with_state(rl, |State(s): State<RateLimit>, req: Request, next: Next| async move { s.layer(req, next).await }));
+        async fn hit(app: &Router, octet: u8) -> StatusCode {
+            let mut r = Request::builder().uri("/").body(axum::body::Body::empty()).unwrap();
+            r.extensions_mut().insert(ConnectInfo(SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, octet)), 1234)));
+            app.clone().oneshot(r).await.unwrap().status()
+        }
+        assert_eq!(hit(&app, 99).await, StatusCode::OK);
+        assert_eq!(hit(&app, 99).await, StatusCode::OK);
+        assert_eq!(hit(&app, 99).await, StatusCode::TOO_MANY_REQUESTS);
+    }
 }

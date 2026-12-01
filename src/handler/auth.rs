@@ -521,4 +521,215 @@ mod tests {
         set_session(&mut h3, "raw", &prod, &rh);
         assert!(h3.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("Secure"));
     }
+
+    async fn register_verify_login(app: &Router, state: &AppState, jar: &mut Jar, email: &str, tag: &str) {
+        let form = format!("email={email}&password=password123");
+        let (s, _, _) = req(app, "POST", "/register", jar, Some(&form)).await;
+        assert_eq!(s, StatusCode::SEE_OTHER, "{tag}");
+        let (raw, hash) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        let lookup = email.replace("%40", "@");
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email=?", [lookup], |r| r.get(0))?;
+            crate::db::resets::create_verification(c, &hash, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let (s, _, _) = req(app, "GET", &format!("/verify?token={raw}"), jar, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER, "{tag}");
+        let (s, _, _) = req(app, "POST", "/login", jar, Some(&form)).await;
+        assert_eq!(s, StatusCode::SEE_OTHER, "{tag}");
+    }
+
+    #[tokio::test]
+    async fn pages_anon() {
+        let (app, _state, _tmp) = test_app(true);
+        let mut jar = Jar(HashMap::new());
+        for (uri, needle) in [
+            ("/register", "register"),
+            ("/login", "login"),
+            ("/forgot", "forgot password"),
+            ("/reset?token=abc123", "abc123"),
+            ("/verify-resend", "verify email"),
+        ] {
+            let (s, _, b) = req(&app, "GET", uri, &mut jar, None).await;
+            assert!(s == StatusCode::OK && b.contains(needle), "{uri}: {b}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pages_redirect_when_logged_in() {
+        let (app, state, _tmp) = test_app(true);
+        let mut jar = Jar(HashMap::new());
+        register_verify_login(&app, &state, &mut jar, "logged%40t.id", "setup").await;
+        for uri in ["/register", "/login", "/forgot", "/verify-resend"] {
+            let (s, h, _) = req(&app, "GET", uri, &mut jar, None).await;
+            assert_eq!(s, StatusCode::SEE_OTHER, "{uri}");
+            assert_eq!(h.get(header::LOCATION).unwrap(), "/todos", "{uri}");
+        }
+    }
+
+    #[tokio::test]
+    async fn register_validation_and_taken() {
+        let (app, _state, _tmp) = test_app(true);
+        let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=&password=password123")).await;
+        assert!(s == StatusCode::OK && b.contains("email required"), "{b}");
+        let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=v%40t.id&password=short")).await;
+        assert!(s == StatusCode::OK && b.contains("email required"), "{b}");
+        let (s, _, _) =
+            req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=dup%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, _, b) =
+            req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=dup%40t.id&password=password123")).await;
+        assert!(s == StatusCode::OK && b.contains("already taken"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn logout_clears_session() {
+        let (app, state, _tmp) = test_app(true);
+        let mut jar = Jar(HashMap::new());
+        register_verify_login(&app, &state, &mut jar, "lo%40t.id", "setup").await;
+        assert!(jar.0.contains_key("fondasi_session"));
+        let (s, h, _) = req(&app, "POST", "/logout", &mut jar, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/");
+        assert!(!jar.0.contains_key("fondasi_session"));
+        // session is gone server-side: protected pages bounce to login
+        let (s, h, _) = req(&app, "GET", "/todos", &mut jar, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/login");
+    }
+
+    #[tokio::test]
+    async fn forgot_known_and_unknown() {
+        let (app, _state, _tmp) = test_app(true);
+        let mut setup = Jar(HashMap::new());
+        let (s, _, _) =
+            req(&app, "POST", "/register", &mut setup, Some("email=k%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, _, b) = req(&app, "POST", "/forgot", &mut Jar(HashMap::new()), Some("email=k%40t.id")).await;
+        assert!(s == StatusCode::OK && b.contains("reset link is on its way"), "{b}");
+        let (s, _, b) = req(&app, "POST", "/forgot", &mut Jar(HashMap::new()), Some("email=nobody%40t.id")).await;
+        assert!(s == StatusCode::OK && b.contains("reset link is on its way"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn reset_post_validation() {
+        let (app, state, _tmp) = test_app(true);
+        let (s, _, b) = req(&app, "POST", "/reset", &mut Jar(HashMap::new()), Some("token=&password=newpass123")).await;
+        assert!(s == StatusCode::OK && b.contains("invalid token/password"), "{b}");
+        // short password is rejected even with an otherwise valid token
+        let mut setup = Jar(HashMap::new());
+        let (s, _, _) =
+            req(&app, "POST", "/register", &mut setup, Some("email=rp%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (raw, hash) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email='rp@t.id'", [], |r| r.get(0))?;
+            crate::db::resets::create_reset(c, &hash, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let (s, _, b) =
+            req(&app, "POST", "/reset", &mut Jar(HashMap::new()), Some(&format!("token={raw}&password=short"))).await;
+        assert!(s == StatusCode::OK && b.contains("invalid token/password"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn verify_expired_and_bogus() {
+        let (app, state, _tmp) = test_app(true);
+        let mut setup = Jar(HashMap::new());
+        let (s, _, _) =
+            req(&app, "POST", "/register", &mut setup, Some("email=x%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (raw, hash) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email='x@t.id'", [], |r| r.get(0))?;
+            crate::db::resets::create_verification(c, &hash, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let h = crate::auth::token::hash_token(&raw);
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            c.execute("UPDATE email_verifications SET expires_at=strftime('%s','now')-10 WHERE token_hash=?", [h])?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let (s, _, b) = req(&app, "GET", &format!("/verify?token={raw}"), &mut Jar(HashMap::new()), None).await;
+        assert!(s == StatusCode::OK && b.contains("expired or already used"), "{b}");
+        let (s, _, b) = req(&app, "GET", "/verify?token=bogus", &mut Jar(HashMap::new()), None).await;
+        assert!(s == StatusCode::OK && b.contains("expired or already used"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn verify_success_sets_flash() {
+        let (app, state, _tmp) = test_app(true);
+        let mut setup = Jar(HashMap::new());
+        let (s, _, _) =
+            req(&app, "POST", "/register", &mut setup, Some("email=vf%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (raw, hash) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email='vf@t.id'", [], |r| r.get(0))?;
+            crate::db::resets::create_verification(c, &hash, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let (s, h, _) = req(&app, "GET", &format!("/verify?token={raw}"), &mut Jar(HashMap::new()), None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/login");
+        let flash = h.get_all(header::SET_COOKIE).iter().any(|v| v.to_str().unwrap().contains("fondasi_flash"));
+        assert!(flash, "verify success must set a flash cookie");
+    }
+
+    #[tokio::test]
+    async fn verify_resend_posts() {
+        let (app, state, _tmp) = test_app(true);
+        // unknown email: same sent page, no enumeration
+        let (s, _, b) =
+            req(&app, "POST", "/verify-resend", &mut Jar(HashMap::new()), Some("email=ghost%40t.id")).await;
+        assert!(s == StatusCode::OK && b.contains("on its way"), "{b}");
+        // unverified user: resend renders the sent page
+        let mut setup = Jar(HashMap::new());
+        let (s, _, _) =
+            req(&app, "POST", "/register", &mut setup, Some("email=u%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, _, b) = req(&app, "POST", "/verify-resend", &mut Jar(HashMap::new()), Some("email=u%40t.id")).await;
+        assert!(s == StatusCode::OK && b.contains("on its way"), "{b}");
+        // already-verified user: same sent page, no error
+        let (raw, hash) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email='u@t.id'", [], |r| r.get(0))?;
+            crate::db::resets::create_verification(c, &hash, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let (s, _, _) = req(&app, "GET", &format!("/verify?token={raw}"), &mut Jar(HashMap::new()), None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, _, b) = req(&app, "POST", "/verify-resend", &mut Jar(HashMap::new()), Some("email=u%40t.id")).await;
+        assert!(s == StatusCode::OK && b.contains("on its way"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn verify_resend_disabled() {
+        let (app, _state, _tmp) = test_app(false);
+        let (s, h, _) = req(&app, "GET", "/verify-resend", &mut Jar(HashMap::new()), None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/register");
+        let (s, h, _) =
+            req(&app, "POST", "/verify-resend", &mut Jar(HashMap::new()), Some("email=a%40t.id")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/");
+    }
 }

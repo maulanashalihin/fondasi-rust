@@ -201,4 +201,34 @@ mod tests {
         let (s, _) = testsupport::T::anon(&t.state).get("/notes").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
     }
+
+    #[tokio::test]
+    async fn update_requires_title() {
+        let mut t = testsupport::T::login("notes-val@t.id").await;
+        let (s, _, _) = t.post("/notes", "title=keep&body=x").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='keep'").await;
+        let (s, _, _) = t.post(&format!("/notes/{id}"), "title=&body=x").await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn delete_branches() {
+        let mut t = testsupport::T::login("notes-del@t.id").await;
+        // HTMX delete -> 200, row gone
+        let (s, _, _) = t.post("/notes", "title=hx-gone").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='hx-gone'").await;
+        let (s, _) = t.hx_post(&format!("/notes/{id}/delete"), "").await;
+        assert_eq!(s, StatusCode::OK);
+        let left: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM notes WHERE title='hx-gone'").await;
+        assert_eq!(left, 0);
+        // non-HTMX delete without a query -> back to /notes
+        let (s, _, _) = t.post("/notes", "title=plain-gone").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='plain-gone'").await;
+        let (s, h, _) = t.post(&format!("/notes/{id}/delete"), "").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/notes");
+    }
 }

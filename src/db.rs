@@ -88,3 +88,29 @@ pub mod testutil {
         (pool, conn)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn open_creates_nested_parent_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("a").join("b").join("test.db");
+        assert!(!nested.parent().unwrap().exists());
+        let pool = super::open(nested.to_str().unwrap());
+        assert!(nested.parent().unwrap().exists());
+        drop(pool);
+    }
+
+    #[test]
+    fn open_without_parent_dir_skips_mkdir() {
+        // Single-component path has an empty parent: must not attempt mkdir.
+        let pool = super::open(":memory:");
+        drop(pool);
+    }
+
+    #[tokio::test]
+    async fn ping_ok() {
+        let (pool, _conn) = super::testutil::test_pool();
+        super::ping(&pool).await.unwrap();
+    }
+}

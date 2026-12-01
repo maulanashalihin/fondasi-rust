@@ -76,4 +76,12 @@ mod tests {
         super::create(&c, "old", uid, super::expiry_secs(-10)).unwrap();
         assert!(super::is_expired(super::user_by_token(&c, "old").unwrap().unwrap().expires_at));
     }
+
+    #[test]
+    fn create_duplicate_token_errors() {
+        let (_pool, c) = test_pool();
+        let uid = crate::db::users::create(&c, "d@t.id", "h").unwrap();
+        super::create(&c, "dup", uid, super::expiry_secs(3600)).unwrap();
+        assert!(super::create(&c, "dup", uid, super::expiry_secs(3600)).is_err());
+    }
 }

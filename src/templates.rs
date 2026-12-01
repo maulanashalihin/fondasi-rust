@@ -132,3 +132,45 @@ pub struct NoteItem {
     pub title: String,
     pub body: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::middleware::flash::Flash;
+
+    fn ctx() -> Ctx {
+        Ctx {
+            title: "t",
+            desc: "d",
+            user: Some("a@b.c".into()),
+            csrf: "tok123".into(),
+            flash: Some(Flash { kind: "success".into(), msg: "done!".into() }),
+        }
+    }
+
+    #[test]
+    fn flash_msg_converts_from_flash() {
+        let msg = FlashMsg::from(Flash { kind: "error".into(), msg: "bad".into() });
+        assert_eq!(msg.kind, "error");
+        assert_eq!(msg.msg, "bad");
+    }
+
+    #[test]
+    fn page_renders_user_flash_and_body() {
+        let html = page(&ctx(), "<p>hello</p>".into());
+        assert!(html.contains("<p>hello</p>"), "{html}");
+        assert!(html.contains("content=\"tok123\""), "{html}");
+        assert!(html.contains("a@b.c"), "{html}");
+        assert!(html.contains("done!"), "{html}");
+    }
+
+    #[test]
+    fn page_renders_without_user_or_flash() {
+        let mut c = ctx();
+        c.user = None;
+        c.flash = None;
+        let html = page(&c, "empty".into());
+        assert!(html.contains("empty"), "{html}");
+        assert!(html.contains("/login"), "{html}");
+    }
+}

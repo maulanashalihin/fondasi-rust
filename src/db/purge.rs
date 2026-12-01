@@ -33,4 +33,40 @@ mod tests {
         let (s, r, v) = super::purge(&c).unwrap();
         assert_eq!((s, r, v), (1, 1, 0));
     }
+
+    #[test]
+    fn purges_empty_tables() {
+        let (_pool, c) = test_pool();
+        assert_eq!(super::purge(&c).unwrap(), (0, 0, 0));
+    }
+
+    #[test]
+    fn purge_errors_without_tables() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("bare.db")).unwrap();
+        assert!(super::purge(&conn).is_err());
+    }
+
+    #[test]
+    fn purge_errors_when_resets_table_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("partial.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL);",
+        )
+        .unwrap();
+        assert!(super::purge(&conn).is_err());
+    }
+
+    #[test]
+    fn purge_errors_when_verifications_table_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("partial2.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+             CREATE TABLE password_resets (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at DATETIME);",
+        )
+        .unwrap();
+        assert!(super::purge(&conn).is_err());
+    }
 }

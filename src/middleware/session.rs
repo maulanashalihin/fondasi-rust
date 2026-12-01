@@ -96,4 +96,24 @@ mod tests {
         }).await.unwrap();
         assert_eq!(left, 0);
     }
+
+    #[tokio::test]
+    async fn unknown_token_is_anon() {
+        let (pool, _) = test_pool();
+        let req = Request::builder().uri("/").header("cookie", "fondasi_session=doesnotexist").body(axum::body::Body::empty()).unwrap();
+        let resp = app(pool).oneshot(req).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
+        assert_eq!(&bytes[..], b"anon");
+    }
+
+    #[tokio::test]
+    async fn db_error_is_anon() {
+        let (pool, conn) = test_pool();
+        conn.execute("DROP TABLE sessions", []).unwrap();
+        drop(conn);
+        let req = Request::builder().uri("/").header("cookie", "fondasi_session=whatever").body(axum::body::Body::empty()).unwrap();
+        let resp = app(pool).oneshot(req).await.unwrap();
+        let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
+        assert_eq!(&bytes[..], b"anon");
+    }
 }

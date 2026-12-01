@@ -1,0 +1,5 @@
+# Binary entrypoint (listen/serve/graceful-shutdown) can't be unit-tested —
+# same reason fondasi Go ignores cmd/**. Boot is covered by CI's
+# release build plus the deploy health check (curl /healthz) instead.
+ignore:
+  - "src/main.rs"

@@ -178,3 +178,53 @@ async fn healthz(axum::extract::State(s): axum::extract::State<AppState>) -> imp
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "unhealthy").into_response(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::testsupport;
+    use axum::http::StatusCode;
+
+    #[tokio::test]
+    async fn home_anon() {
+        let mut t = testsupport::T::new(true);
+        let (s, b) = t.get("/").await;
+        assert!(s == StatusCode::OK && b.contains("fondasi starter"), "{b}");
+        assert!(b.contains("/login"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn home_logged_in() {
+        let mut t = testsupport::T::login("home@t.id").await;
+        let (s, b) = t.get("/").await;
+        assert!(s == StatusCode::OK && b.contains("Logged in as home@t.id"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn healthz_ok() {
+        let mut t = testsupport::T::new(true);
+        let (s, b) = t.get("/healthz").await;
+        assert!(s == StatusCode::OK && b == "ok", "{b}");
+    }
+
+    #[tokio::test]
+    async fn static_hit_and_miss() {
+        let mut t = testsupport::T::new(true);
+        let (s, b) = t.get("/static/app.js").await;
+        assert!(s == StatusCode::OK && b == "x", "{b}");
+        let (s, b) = t.get("/static/does-not-exist.css").await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert!(b.contains("not found"), "{b}");
+    }
+
+    #[test]
+    fn mime_for_all() {
+        assert_eq!(super::mime_for("a.css"), "text/css");
+        assert_eq!(super::mime_for("a.js"), "application/javascript");
+        assert_eq!(super::mime_for("a.svg"), "image/svg+xml");
+        assert_eq!(super::mime_for("a.png"), "image/png");
+        assert_eq!(super::mime_for("a.ico"), "image/x-icon");
+        assert_eq!(super::mime_for("a.woff2"), "font/woff2");
+        assert_eq!(super::mime_for("a.woff"), "font/woff");
+        assert_eq!(super::mime_for("a.bin"), "application/octet-stream");
+    }
+}

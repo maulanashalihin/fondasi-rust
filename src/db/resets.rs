@@ -89,4 +89,22 @@ mod tests {
         super::mark_verification_used(&c, "vh").unwrap();
         assert_eq!(super::valid(super::get_verification(&c, "vh").unwrap()), None);
     }
+
+    #[test]
+    fn expired_token_is_invalid() {
+        let (_pool, c) = test_pool();
+        let uid = crate::db::users::create(&c, "e@t.id", "h").unwrap();
+        super::create_reset(&c, "exp", uid).unwrap();
+        c.execute(
+            "UPDATE password_resets SET expires_at=strftime('%s','now')-10 WHERE token_hash='exp'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(super::valid(super::get_reset(&c, "exp").unwrap()), None);
+    }
+
+    #[test]
+    fn missing_token_is_invalid() {
+        assert_eq!(super::valid(None), None);
+    }
 }

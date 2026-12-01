@@ -165,6 +165,35 @@ mod tests {
         assert!(SmtpSender { cfg: refused }.send("a@b.c", "s", "h", "t").is_err());
     }
 
+    #[test]
+    fn new_sender_constructs_every_driver() {
+        // Each match arm must build without panicking; log/unknown need no network.
+        for driver in ["smtp", "resend", "cloudflare", "log", "bogus", ""] {
+            let sender = new_sender(&test_config(driver));
+            if driver == "log" || driver == "bogus" || driver.is_empty() {
+                sender.send("a@b.c", "s", "h", "t").unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn smtp_unknown_command_gets_generic_ok() {
+        let (addr, got, h) = fake_smtp();
+        let mut s = std::net::TcpStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert!(line.contains("220"), "{line}");
+        s.write_all(b"NOOP\r\n").unwrap();
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        assert!(line.contains("250"), "{line}");
+        s.write_all(b"QUIT\r\n").unwrap();
+        h.join().unwrap();
+        assert!(got.lock().unwrap().is_empty());
+    }
+
     /// Fake SMTP: EHLO(+AUTH), MAIL, RCPT, DATA, QUIT. Returns addr + captured body.
     fn fake_smtp() -> (String, Arc<Mutex<String>>, std::thread::JoinHandle<()>) {
         let ln = TcpListener::bind("127.0.0.1:0").unwrap();

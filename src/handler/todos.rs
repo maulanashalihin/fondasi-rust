@@ -137,4 +137,26 @@ mod tests {
         let (s, _) = testsupport::T::anon(&t.state).get("/todos").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
     }
+
+    #[tokio::test]
+    async fn hx_create_returns_partial() {
+        let mut t = testsupport::T::login("hx-create@t.id").await;
+        let (s, b) = t.hx_post("/todos", "title=hx-item").await;
+        assert!(s == StatusCode::OK && b.contains("hx-item"), "{b}");
+        let left: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM todos WHERE title='hx-item'").await;
+        assert_eq!(left, 1);
+    }
+
+    #[tokio::test]
+    async fn plain_delete_redirects() {
+        let mut t = testsupport::T::login("plain-del@t.id").await;
+        let (s, _, _) = t.post("/todos", "title=bye-item").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM todos WHERE title='bye-item'").await;
+        let (s, h, _) = t.post(&format!("/todos/{id}/delete"), "").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/todos");
+        let left: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM todos WHERE title='bye-item'").await;
+        assert_eq!(left, 0);
+    }
 }

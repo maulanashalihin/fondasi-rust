@@ -62,3 +62,140 @@ impl Config {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    // Cargo runs tests in parallel threads and process env is global:
+    // every env-mutating test below must hold this lock and restore vars.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn saved(key: &str) -> Option<String> {
+        env::var(key).ok()
+    }
+
+    fn restore(key: &str, val: Option<String>) {
+        match val {
+            Some(v) => env::set_var(key, v),
+            None => env::remove_var(key),
+        }
+    }
+
+    fn test_cfg(env_name: &str, driver: &str, base_url: &str) -> Config {
+        Config {
+            port: "8081".into(),
+            db_path: "./data/app.db".into(),
+            base_url: base_url.into(),
+            env: env_name.into(),
+            email_driver: driver.into(),
+            from_email: "noreply@example.com".into(),
+            smtp_url: "".into(),
+            resend_key: "".into(),
+            cf_token: "".into(),
+            cf_account_id: "".into(),
+            require_email_verification: true,
+        }
+    }
+
+    #[test]
+    fn get_bool_truthy_values() {
+        let _guard = lock();
+        let key = "FONDASI_TEST_GET_BOOL";
+        let prev = saved(key);
+        for v in ["1", "true", "TRUE", "True", "yes", "YES", "on", "On", "  yes  "] {
+            env::set_var(key, v);
+            assert!(get_bool(key, false), "expected truthy for {v:?}");
+        }
+        restore(key, prev);
+    }
+
+    #[test]
+    fn get_bool_falsy_and_default_values() {
+        let _guard = lock();
+        let key = "FONDASI_TEST_GET_BOOL";
+        let prev = saved(key);
+        // Non-empty but not truthy -> false, even when the default is true.
+        for v in ["0", "false", "FALSE", "no", "off", "OFF", "maybe", "2", "trueish"] {
+            env::set_var(key, v);
+            assert!(!get_bool(key, true), "expected falsy for {v:?}");
+            assert!(!get_bool(key, false), "expected falsy for {v:?}");
+        }
+        // Empty and unset fall back to the default.
+        env::set_var(key, "");
+        assert!(get_bool(key, true));
+        assert!(!get_bool(key, false));
+        env::remove_var(key);
+        assert!(get_bool(key, true));
+        assert!(!get_bool(key, false));
+        restore(key, prev);
+    }
+
+    #[test]
+    fn load_reads_env_and_defaults() {
+        let _guard = lock();
+        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION"];
+        let prev: Vec<(String, Option<String>)> =
+            keys.iter().map(|k| (k.to_string(), saved(k))).collect();
+        env::set_var("PORT", "9999");
+        env::set_var("DB_PATH", "/tmp/x.db");
+        env::set_var("BASE_URL", "https://example.com");
+        env::set_var("APP_ENV", "prod");
+        env::set_var("EMAIL_DRIVER", "smtp");
+        env::set_var("REQUIRE_EMAIL_VERIFICATION", "false");
+        let cfg = Config::load();
+        assert_eq!(cfg.port, "9999");
+        assert_eq!(cfg.db_path, "/tmp/x.db");
+        assert_eq!(cfg.base_url, "https://example.com");
+        assert_eq!(cfg.env, "prod");
+        assert_eq!(cfg.email_driver, "smtp");
+        assert!(!cfg.require_email_verification);
+        // Empty values fall back to defaults.
+        env::set_var("PORT", "");
+        env::remove_var("REQUIRE_EMAIL_VERIFICATION");
+        let cfg = Config::load();
+        assert_eq!(cfg.port, "8081");
+        assert!(cfg.require_email_verification);
+        for (k, v) in prev {
+            restore(&k, v);
+        }
+    }
+
+    #[test]
+    fn is_dev_true_for_non_prod() {
+        assert!(test_cfg("dev", "log", "http://localhost:8081").is_dev());
+        assert!(test_cfg("test", "log", "").is_dev());
+        assert!(!test_cfg("prod", "smtp", "https://example.com").is_dev());
+    }
+
+    #[test]
+    fn validate_rejects_prod_log_driver() {
+        let err = test_cfg("prod", "log", "https://example.com").validate().unwrap_err();
+        assert!(err.contains("EMAIL_DRIVER"), "{err}");
+    }
+
+    #[test]
+    fn validate_rejects_prod_localhost_base_url() {
+        let err = test_cfg("prod", "smtp", "http://localhost:8081").validate().unwrap_err();
+        assert!(err.contains("BASE_URL"), "{err}");
+    }
+
+    #[test]
+    fn validate_rejects_prod_empty_base_url() {
+        let err = test_cfg("prod", "smtp", "").validate().unwrap_err();
+        assert!(err.contains("BASE_URL"), "{err}");
+    }
+
+    #[test]
+    fn validate_accepts_prod_https_and_dev() {
+        assert!(test_cfg("prod", "smtp", "https://example.com").validate().is_ok());
+        assert!(test_cfg("prod", "resend", "https://example.com").validate().is_ok());
+        assert!(test_cfg("dev", "log", "http://localhost:8081").validate().is_ok());
+        assert!(test_cfg("dev", "log", "").validate().is_ok());
+    }
+}

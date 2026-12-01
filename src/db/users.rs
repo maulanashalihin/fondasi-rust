@@ -56,4 +56,11 @@ mod tests {
         assert_eq!(super::by_email(&c, "a@b.c").unwrap().unwrap().password_hash, "h2");
         assert!(super::by_email(&c, "nope@t.id").unwrap().is_none());
     }
+
+    #[test]
+    fn mark_verified_errors_without_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("bare.db")).unwrap();
+        assert!(super::mark_verified(&conn, 1).is_err());
+    }
 }
