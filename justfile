@@ -1,0 +1,56 @@
+# fondasi-rust dev lifecycle (mirror fondasi Go scripts/dev UX).
+# Guard dua arah: dev-bg menolak bila port dipakai manusia; dev menolak
+# bila lock agent hidup. Lock: .fondasi/dev.json {"pid":N,"port":P}.
+
+PORT := env("PORT", "8080")
+LOCK := ".fondasi/dev.json"
+LOG  := ".fondasi/dev.log"
+
+# foreground + auto-reload (Ctrl+C stop)
+dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -f {{LOCK}} ]; then
+      pid=$(python3 -c "import json;print(json.load(open('{{LOCK}}'))['pid'])" 2>/dev/null || true)
+      if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
+        echo "refusing: agent server running (pid $pid). Use: just dev-logs / just dev-stop"; exit 1
+      fi
+    fi
+    cargo watch -q -x run
+
+# detached untuk agent
+dev-bg:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if (echo > /dev/tcp/127.0.0.1/{{PORT}}) 2>/dev/null; then
+      echo "refusing: port {{PORT}} taken (human server?). Stop it first."; exit 1
+    fi
+    mkdir -p .fondasi
+    nohup cargo run > {{LOG}} 2>&1 &
+    echo "{\"pid\":$!,\"port\":{{PORT}}}" > {{LOCK}}
+    sleep 2; cat {{LOG}} | tail -3
+
+dev-status:
+    #!/usr/bin/env bash
+    if [ -f {{LOCK}} ]; then cat {{LOCK}}; echo; fi
+    (echo > /dev/tcp/127.0.0.1/{{PORT}}) 2>/dev/null && echo "port {{PORT}}: LISTEN" || echo "port {{PORT}}: free"
+
+dev-logs:
+    tail -50 {{LOG}}
+
+dev-stop:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pid=$(python3 -c "import json;print(json.load(open('{{LOCK}}'))['pid'])")
+    kill "$pid" 2>/dev/null || true
+    rm -f {{LOCK}}
+    echo stopped
+
+dev-restart: dev-stop dev-bg
+
+test:
+    cargo test
+    cargo clippy -- -D warnings
+
+build:
+    cargo build --release
