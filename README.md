@@ -196,6 +196,35 @@ Same features, same `.env` names. Different tradeoffs
 
 Pick Go for max raw DB throughput and faster builds. Pick Rust for the tiny binary and fast SSR list pages.
 
+### Full-app benchmark (Dec 2026)
+
+Same apps, same machine (Apple M4, 10 cores, localhost), release binaries,
+`wrk -t4 -c100 -d10s`, `APP_ENV=dev` (no CSRF), access logs off, fresh file DB,
+100 seeded todos for the DB tests (authed via cookie):
+
+| endpoint | Go (`fondasi`) | Rust (`fondasi-rust`) |
+|---|---|---|
+| `GET /healthz` (2B + DB ping) | 102k rps | 110k rps |
+| `GET /.well-known/security.txt` | 104k rps | 137k rps |
+| `POST /logout` (form + redirect) | 104k rps | 132k rps |
+| `GET /` (SSR home) | 104k rps | 135k rps |
+| `GET /static/favicon.svg` | 84k rps | 87k rps |
+| `GET /todos` (2× SELECT + SSR) | 47k rps | 64k rps |
+| `POST /todos` (INSERT, successful/s) | ~10k/s | ~27k/s |
+
+| build | Go | Rust |
+|---|---|---|
+| cold build | 5.5s | 32.4s (release) / 15.7s (debug) |
+| incremental rebuild | 0.15s | 5.4s (release) / 1.6s (debug) |
+| binary | 16MB | 9.8MB (release) / 29MB (debug) |
+
+Takeaways: routing/SSR/SELECT are ~30–40% faster on axum + askama; file
+serving and DB-ping endpoints tie (disk/SQLite dominate, not the framework);
+concurrent writes favor Rust ~2.7× in successful inserts/s. An earlier run also
+caught Go silently dropping ~95% of concurrent writes (SQLite pragmas landed on
+random pool connections only) — fixed via `_pragma` in the DSN, alongside a
+static-path traversal guard and write-error propagation in both apps.
+
 ## configuration
 
 Same names as fondasi Go (`.env` files are interchangeable):
