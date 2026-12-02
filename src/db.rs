@@ -78,11 +78,12 @@ pub mod testutil {
     /// Temp DB file per test. The pool MUST stay alive while the test uses it.
     /// Never :memory: — each pool connection would be a different DB.
     pub fn test_pool() -> (Pool, r2d2::PooledConnection<r2d2_sqlite::SqliteConnectionManager>) {
-        let p = format!(
-            "/tmp/fr-test-{}-{}.db",
+        let p = std::env::temp_dir().join(format!(
+            "fr-test-{}-{}.db",
             std::process::id(),
             N.fetch_add(1, Ordering::SeqCst)
-        );
+        ));
+        let p = p.to_string_lossy().into_owned();
         let _ = std::fs::remove_file(&p);
         let pool = super::open(&p);
         super::migrate(&pool);

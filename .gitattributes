@@ -1,0 +1,4 @@
+# Consistent LF line endings on every OS.
+# Prevents Windows checkouts from committing CRLF that would break
+# Dockerfile RUN lines and prompt files built/consumed on Linux/Mac.
+* text=auto eol=lf

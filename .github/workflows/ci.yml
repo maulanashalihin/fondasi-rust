@@ -30,3 +30,17 @@ jobs:
           fail_ci_if_error: false
       - run: cargo clippy --workspace --all-targets --tests -- -D warnings
       - run: cargo build --release
+
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      # Catches Unix-only code (e.g. tokio::signal::unix) and
+      # hardcoded paths (e.g. /tmp) that ubuntu CI cannot see.
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --tests -- -D warnings

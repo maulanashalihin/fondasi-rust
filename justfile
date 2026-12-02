@@ -3,6 +3,9 @@
 # Manager: cargo run -p fondasi-dev -- <cmd>. Without just, run that
 # command directly from the repo root instead.
 
+# Windows: run recipes in PowerShell so Git Bash is NOT required.
+set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+
 dev:
     cargo run -q -p fondasi-dev -- run
 
@@ -27,8 +30,8 @@ smoke:
     cargo run -q -p fondasi-dev -- smoke
 
 test:
-    cargo test
-    cargo clippy -- -D warnings
+    cargo test --workspace
+    cargo clippy --workspace --all-targets --tests -- -D warnings
 
 build:
     cargo build --release
