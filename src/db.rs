@@ -1,6 +1,7 @@
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::params;
-use std::sync::Arc;
+use rusqlite_migration::{M, Migrations};
+use std::sync::{Arc, LazyLock};
 
 pub mod models;
 pub mod notes;
@@ -35,12 +36,17 @@ pub fn open(path: &str) -> Pool {
     )
 }
 
-refinery::embed_migrations!("migrations");
+/// Ordered schema migrations. Files stay `V{n}__{name}.sql`; each new
+/// migration appends one `M::up(include_str!(...))` entry here.
+static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
+    Migrations::new(vec![M::up(include_str!("../migrations/V1__init.sql"))])
+});
 
-/// Run embedded migrations (refinery tracks applied versions itself).
+/// Run embedded migrations (rusqlite_migration tracks progress in
+/// `PRAGMA user_version`, no history table).
 pub fn migrate(pool: &Pool) {
     let mut conn = pool.get().expect("db conn for migrate");
-    migrations::runner().run(&mut *conn).expect("migrate");
+    MIGRATIONS.to_latest(&mut conn).expect("migrate");
 }
 
 /// Run a blocking DB closure on tokio's blocking pool. Never call rusqlite

@@ -30,6 +30,10 @@ jobs:
           fail_ci_if_error: false
       - run: cargo clippy --workspace --all-targets --tests -- -D warnings
       - run: cargo build --release
+      - name: vulnerability scan (cargo audit)
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
 
   build-windows:
     runs-on: windows-latest

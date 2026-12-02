@@ -14,7 +14,7 @@ Production starter for small-team web apps: auth + CRUD + SQLite in
 one binary, one file. Rust port of
 [fondasi](https://github.com/maulanashalihin/fondasi) —
 `axum + SQLite (rusqlite, bundled — no system libs) + askama + argon2id`,
-HTMX/Alpine, refinery migrations.
+HTMX/Alpine, rusqlite_migration migrations.
 
 > **Safe for non-coders:** you never touch code — describe features in
 > words and your AI agent builds, tests, and deploys them. Start here:
@@ -191,7 +191,7 @@ Same fondasi DX and auth flows as the Go version, rebuilt on Rust:
 | fondasi Go | fondasi-rust |
 |---|---|
 | chi | axum 0.8 |
-| modernc/sqlite + sqlc + goose | rusqlite (bundled) + r2d2 pool + refinery (embedded migrations) |
+| modernc/sqlite + sqlc + goose | rusqlite (bundled) + r2d2 pool + rusqlite_migration (embedded) |
 | templ | askama (compiled, type-checked) |
 | argon2id | argon2 (RustCrypto, same PHC `$argon2id$v=19$m=65536,t=3,p=1`) |
 | nosurf CSRF | Double-Submit-Cookie middleware (prod only) |
@@ -290,7 +290,7 @@ src/db/<domain>.rs # ONE typed fn per query, raw SQL (dulak pattern, NOT codegen
 src/auth|mail|cookies|assets|templates
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
-migrations/        # refinery, embedded in the binary (V1__init.sql)
+migrations/        # rusqlite_migration, embedded in the binary (V1__init.sql)
 templates/         # askama *.html: layout + pages + partials (todos_list, notes_list)
 static/            # input.css (source), app.css (built, committed), favicon.svg
 build.rs           # dev: plain names; release: hashed copies + manifest.json
