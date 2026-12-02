@@ -55,8 +55,7 @@ async fn main() {
     let app = handler::router(state)
         .layer(crate::middleware::recover::layer())
         .layer(axmw::from_fn(crate::middleware::requestid::request_id))
-        .layer(axmw::from_fn(crate::middleware::requestid::access_log))
-        .layer(axmw::from_fn(crate::middleware::security::security));
+        .layer(axmw::from_fn_with_state(cfg.access_log, crate::middleware::requestid::access_log));
 
     let addr = format!("0.0.0.0:{}", cfg.port);
     tracing::info!("fondasi listening {addr} env={} db={}", cfg.env, cfg.db_path);

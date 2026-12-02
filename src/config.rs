@@ -15,6 +15,9 @@ pub struct Config {
     pub cf_token: String,
     pub cf_account_id: String,
     pub require_email_verification: bool,
+    /// Per-request access log lines. Default on (Rails/Laravel behavior);
+    /// set ACCESS_LOG=false for silence (or faster benchmarks).
+    pub access_log: bool,
 }
 
 fn get(k: &str, def: &str) -> String {
@@ -42,6 +45,7 @@ impl Config {
             cf_token: get("CF_API_TOKEN", ""),
             cf_account_id: get("CF_ACCOUNT_ID", ""),
             require_email_verification: get_bool("REQUIRE_EMAIL_VERIFICATION", true),
+            access_log: get_bool("ACCESS_LOG", true),
         }
     }
 
@@ -100,6 +104,7 @@ mod tests {
             cf_token: "".into(),
             cf_account_id: "".into(),
             require_email_verification: true,
+            access_log: true,
         }
     }
 
@@ -139,7 +144,7 @@ mod tests {
     #[test]
     fn load_reads_env_and_defaults() {
         let _guard = lock();
-        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION"];
+        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION", "ACCESS_LOG"];
         let prev: Vec<(String, Option<String>)> =
             keys.iter().map(|k| (k.to_string(), saved(k))).collect();
         env::set_var("PORT", "9999");
@@ -148,6 +153,7 @@ mod tests {
         env::set_var("APP_ENV", "prod");
         env::set_var("EMAIL_DRIVER", "smtp");
         env::set_var("REQUIRE_EMAIL_VERIFICATION", "false");
+        env::set_var("ACCESS_LOG", "false");
         let cfg = Config::load();
         assert_eq!(cfg.port, "9999");
         assert_eq!(cfg.db_path, "/tmp/x.db");
@@ -155,12 +161,15 @@ mod tests {
         assert_eq!(cfg.env, "prod");
         assert_eq!(cfg.email_driver, "smtp");
         assert!(!cfg.require_email_verification);
+        assert!(!cfg.access_log);
         // Empty values fall back to defaults.
         env::set_var("PORT", "");
         env::remove_var("REQUIRE_EMAIL_VERIFICATION");
+        env::remove_var("ACCESS_LOG");
         let cfg = Config::load();
         assert_eq!(cfg.port, "8081");
         assert!(cfg.require_email_verification);
+        assert!(cfg.access_log);
         for (k, v) in prev {
             restore(&k, v);
         }

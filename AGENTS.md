@@ -64,6 +64,7 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - New pages build `templates::Ctx { title, desc, user, csrf, flash }` and render with `templates::page(&ctx, body)`; handlers get all of it from the `Ctx` extractor (`user`/`csrf`/`flash` + headers for cookies and TLS detection).
 - Read-once messages: `mw::flash::set_flash(&mut headers, "success"|"error"|"info", msg)` BEFORE redirect; rendered automatically by the flash block in layout. Never pass messages via query params.
 - Never call rusqlite directly on an async worker (it stalls the reactor) — always go through `db::blocking(&pool, |c| ...)`.
+- Router has two groups (`handler::router()`): `machine` (`/healthz`, `/static`, `/.well-known/*` — no HTML, minimal security headers, NO flash/session/CSRF) vs `html` (everything else, full stack). New HTML pages go in `html`; only add to `machine` what renders no HTML and needs no session.
 
 ## HTMX vs Alpine (decision rule)
 

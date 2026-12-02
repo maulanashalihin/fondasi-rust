@@ -20,7 +20,17 @@ pub struct CsrfToken(pub String);
 ///   token via the `csrf_token` form field or the `x-csrf-token` header,
 ///   otherwise 400.
 pub async fn csrf(State(enforce): State<bool>, mut req: Request, next: Next) -> Response {
-    let token = cookies::get(req.headers(), CSRF_COOKIE).unwrap_or_else(|| token::new_token().0);
+    // Lazy cookie: browsers send the token back, so steady-state responses
+    // skip both regeneration and the redundant Set-Cookie echo. Only a
+    // cookieless client (first visit, health checker, bench tool) pays
+    // generation — and only once per session.
+    let (token, is_new) = match cookies::get(req.headers(), CSRF_COOKIE) {
+        Some(t) => (t, false),
+        None => {
+            let (t, _) = token::new_token();
+            (t, true)
+        }
+    };
     req.extensions_mut().insert(CsrfToken(token.clone()));
 
     if enforce && matches!(*req.method(), axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH | axum::http::Method::DELETE) {
@@ -51,7 +61,11 @@ pub async fn csrf(State(enforce): State<bool>, mut req: Request, next: Next) -> 
     }
 
     let mut resp = next.run(req).await;
-    // Always set the cookie (HttpOnly; templates read it from extensions, not JS).
+    // Echo the cookie only when it was just minted. Re-sending an
+    // identical value every response is dead bytes on the wire.
+    if !is_new {
+        return resp;
+    }
     if let Ok(v) = axum::http::HeaderValue::from_str(&cookies::set_cookie(
         CSRF_COOKIE,
         &token,

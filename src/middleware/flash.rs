@@ -19,8 +19,9 @@ pub struct Flash {
 }
 
 pub async fn load_flash(mut req: Request, next: Next) -> Response {
-    if let Some(v) = cookies::get(req.headers(), FLASH_COOKIE) {
-        if let Ok(raw) = URL_SAFE_NO_PAD.decode(&v) {
+    let cookie = cookies::get(req.headers(), FLASH_COOKIE);
+    if let Some(ref v) = cookie {
+        if let Ok(raw) = URL_SAFE_NO_PAD.decode(v) {
             if let Some((kind, msg)) = String::from_utf8_lossy(&raw).split_once('|') {
                 req.extensions_mut().insert(Flash {
                     kind: kind.to_string(),
@@ -30,6 +31,12 @@ pub async fn load_flash(mut req: Request, next: Next) -> Response {
         }
     }
     let mut resp = next.run(req).await;
+    // Clear only when a flash cookie came in: without one there is nothing
+    // to consume, and a handler-set flash must survive (it is the response's
+    // own Set-Cookie, not a leftover).
+    if cookie.is_none() {
+        return resp;
+    }
     if let Ok(hv) = axum::http::HeaderValue::from_str(&cookies::set_cookie(
         FLASH_COOKIE,
         "",
@@ -71,8 +78,10 @@ mod tests {
             }
         }
         let app = Router::new().route("/", get(h)).layer(axum::middleware::from_fn(load_flash));
-        // without cookie -> none, still sets the clearing header
+        // without cookie -> none, and no clearing header (nothing to consume;
+        // a handler-set flash must survive its own response).
         let resp = app.clone().oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert!(resp.headers().get_all(header::SET_COOKIE).iter().next().is_none());
         let b = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
         assert_eq!(&b[..], b"none");
         // set then read

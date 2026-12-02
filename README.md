@@ -211,18 +211,20 @@ binary; Go builds much faster and iterates quicker.
 ### Full-app benchmark (Dec 2026)
 
 Same apps, same machine (Apple M4, 10 cores, localhost), release binaries,
-`wrk -t4 -c100 -d10s`, `APP_ENV=dev` (no CSRF), access logs off, fresh file DB,
-100 seeded todos for the DB tests (authed via cookie):
+`wrk -t4 -c100 -d10s`, `APP_ENV=dev` (no CSRF), fresh file DB,
+100 seeded todos for the DB tests (authed via cookie). Re-benched after
+middleware scoping (Dec 2026); trivial-endpoint numbers move ±15% run to
+run on a laptop — read deltas, not absolutes:
 
 | endpoint | Go (`fondasi`) | Rust (`fondasi-rust`) |
 |---|---|---|
-| `GET /healthz` (2B + DB ping) | 102k rps | 110k rps |
-| `GET /.well-known/security.txt` | 104k rps | 137k rps |
-| `POST /logout` (form + redirect) | 104k rps | 132k rps |
-| `GET /` (SSR home) | 104k rps | 135k rps |
-| `GET /static/favicon.svg` | 84k rps | 87k rps |
-| `GET /todos` (2× SELECT + SSR) | 47k rps | 64k rps |
-| `POST /todos` (INSERT, successful/s) | ~10k/s | ~27k/s |
+| `GET /healthz` (2B + DB ping) | 111k rps | 93k rps |
+| `GET /.well-known/security.txt` | 112k rps | 118k rps |
+| `POST /logout` (form + redirect, rate-limit dominated) | 104k rps | 85k rps |
+| `GET /` (SSR home) | 104k rps | 106k rps |
+| `GET /static/favicon.svg` | 84k rps | 77k rps |
+| `GET /todos` (2× SELECT + SSR) | 47k rps | 59k rps |
+| `POST /todos` (INSERT, successful/s, count-verified) | ~10k/s | ~28k/s |
 
 | build | Go | Rust |
 |---|---|---|
@@ -230,9 +232,16 @@ Same apps, same machine (Apple M4, 10 cores, localhost), release binaries,
 | incremental rebuild | 0.15s | 5.4s (release) / 1.6s (debug) |
 | binary | 16MB | 9.8MB (release) / 29MB (debug) |
 
-Takeaways: routing/SSR/SELECT are ~30–40% faster on axum + askama; file
-serving and DB-ping endpoints tie (disk/SQLite dominate, not the framework);
-concurrent writes favor Rust ~2.7× in successful inserts/s. An earlier run also
+Takeaways: trivial endpoints tie within run variance (both saturate,
+neither taxes the framework); the DB-backed page favors Rust (+26% todos
+list) and concurrent writes favor Rust ~2.8× in count-verified inserts/s.
+Scoping flash/session/CSRF/CSP off the machine endpoints (same-day, same
+protocol) lifted `/healthz` 90k→93k and `security.txt` 103k→118k — the
+remaining gap to a bare route is header bytes and the always-on
+observability layers (request-id, access log, recover), not the DB pool.
+Flipping the new `ACCESS_LOG=false` knob confirms it (94k→137k, matching
+the fully-bare 135k ablation).
+An earlier run also
 caught Go silently dropping ~95% of concurrent writes (SQLite pragmas landed on
 random pool connections only) — fixed via `_pragma` in the DSN, alongside a
 static-path traversal guard and write-error propagation in both apps.
@@ -252,6 +261,7 @@ Same names as fondasi Go (`.env` files are interchangeable):
 | `APP_ENV` | `dev` | `prod` enables CSRF + Secure cookies |
 | `EMAIL_DRIVER` | `log` | `log` \| `smtp` \| `resend` \| `cloudflare` |
 | `REQUIRE_EMAIL_VERIFICATION` | `true` | `false` = register logs straight in |
+| `ACCESS_LOG` | `true` | `false` = silence per-request access log |
 | `FROM_EMAIL` | `noreply@example.com` | sender address |
 | `SMTP_URL` | — | `smtp://user:pass@host:587` |
 | `RESEND_API_KEY` | — | `re_...` |

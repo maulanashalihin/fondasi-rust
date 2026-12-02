@@ -1,25 +1,64 @@
+use std::sync::LazyLock;
+
 use axum::{
     extract::Request,
-    http::header,
+    http::{HeaderName, HeaderValue, header},
     middleware::Next,
     response::Response,
 };
 
 use crate::assets::hashed;
 
+/// Parsed once: per-request `HeaderValue::from_str` on a ~300-char CSP
+/// string showed up as pure overhead in benchmarks. Values unchanged.
+static FULL_HEADERS: LazyLock<Vec<(HeaderName, HeaderValue)>> = LazyLock::new(|| {
+    vec![
+        (
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://unpkg.com 'unsafe-eval'; connect-src 'self'; form-action 'self'"),
+        ),
+        (HeaderName::from_static("x-content-type-options"), HeaderValue::from_static("nosniff")),
+        (header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")),
+        (
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("strict-origin-when-cross-origin"),
+        ),
+        (
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+        ),
+    ]
+});
+
+/// Machine endpoints (/healthz, /static, security.txt) never render HTML,
+/// so the document-oriented headers (CSP, referrer, permissions) have no
+/// consumer there. Keep only the transport-level ones.
+static MINIMAL_HEADERS: LazyLock<Vec<(HeaderName, HeaderValue)>> = LazyLock::new(|| {
+    vec![
+        (HeaderName::from_static("x-content-type-options"), HeaderValue::from_static("nosniff")),
+        (header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")),
+    ]
+});
+
 /// Standard security headers (mirrors fondasi middleware/security.go).
 /// unsafe-eval is REQUIRED for hx-on:* + Alpine (expression compilation).
 pub async fn security(req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.jsdelivr.net https://unpkg.com 'unsafe-eval'; connect-src 'self'; form-action 'self'".parse().unwrap(),
-    );
-    h.insert("x-content-type-options", "nosniff".parse().unwrap());
-    h.insert(header::X_FRAME_OPTIONS, "SAMEORIGIN".parse().unwrap());
-    h.insert(header::REFERRER_POLICY, "strict-origin-when-cross-origin".parse().unwrap());
-    h.insert("permissions-policy", "camera=(), microphone=(), geolocation=()".parse().unwrap());
+    for (k, v) in FULL_HEADERS.iter() {
+        h.insert(k, v.clone());
+    }
+    resp
+}
+
+/// Minimal headers for machine endpoints: no HTML rendered, no forms,
+/// no session — CSP/referrer/permissions would be dead bytes.
+pub async fn security_minimal(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let h = resp.headers_mut();
+    for (k, v) in MINIMAL_HEADERS.iter() {
+        h.insert(k, v.clone());
+    }
     resp
 }
 

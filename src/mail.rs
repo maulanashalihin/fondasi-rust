@@ -143,6 +143,7 @@ mod tests {
             cf_token: "t".into(),
             cf_account_id: "a".into(),
             require_email_verification: true,
+            access_log: true,
         }
     }
 

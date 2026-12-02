@@ -99,16 +99,22 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
 }
 
 /// Single router (mirrors fondasi routes.go): used by main + tests.
+/// Two groups: `machine` (health/static/well-known — no HTML, no forms,
+/// no session, minimal security headers) and `html` (everything else,
+/// full stack: flash + session + CSRF + full CSP).
 pub fn router(state: AppState) -> Router {
     let enforce_csrf = state.cfg.env == "prod";
     let rl = mw::ratelimit::RateLimit::new(20);
-    Router::new()
+    let machine = Router::new()
         .route("/healthz", get(healthz))
-        .route("/", get(home))
         .route(
             "/static/{*path}",
             get(serve_static).route_layer(middleware::from_fn(mw::security::cache_static)),
         )
+        .route("/.well-known/security.txt", get(errors::security_txt))
+        .layer(middleware::from_fn(mw::security::security_minimal));
+    let html = Router::new()
+        .route("/", get(home))
         .merge(auth::routes().route_layer(middleware::from_fn_with_state(
             rl,
             auth_limit,
@@ -119,7 +125,8 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(mw::flash::load_flash))
         .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
         .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
-        .with_state(state)
+        .layer(middleware::from_fn(mw::security::security));
+    Router::new().merge(machine).merge(html).with_state(state)
 }
 
 async fn auth_limit(

@@ -1,5 +1,5 @@
 use axum::{
-    extract::Request,
+    extract::{Request, State},
     middleware::Next,
     response::Response,
 };
@@ -31,7 +31,11 @@ pub struct RequestId(pub String);
 
 /// Access log: one line per request with the request_id (mirrors fondasi).
 /// Prod = JSON via the tracing subscriber; dev = text.
-pub async fn access_log(req: Request, next: Next) -> Response {
+/// Disabled entirely when ACCESS_LOG=false (skips timing + string work).
+pub async fn access_log(State(enabled): State<bool>, req: Request, next: Next) -> Response {
+    if !enabled {
+        return next.run(req).await;
+    }
     let start = std::time::Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
@@ -58,9 +62,12 @@ mod tests {
         assert_eq!(r.headers()["x-request-id"], "abc-123");
         let r = app.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert!(!r.headers()["x-request-id"].to_str().unwrap().is_empty());
-        // access log runs without panicking
-        let app2 = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn(access_log));
+        // access log runs without panicking, on and off
+        let app2 = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn_with_state(true, access_log));
         let r = app2.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let app3 = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn_with_state(false, access_log));
+        let r = app3.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.status(), StatusCode::OK);
     }
 }
