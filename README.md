@@ -58,19 +58,33 @@ in year two.
 
 ## quickstart
 
-Use this template (GitHub → **Use this template**), then:
+**Option A — installer (recommended):**
+
+```sh
+cargo install --git https://github.com/maulanashalihin/fondasi-rust fondasi-new
+fondasi-new my-app
+cd my-app && just dev   # → http://localhost:8081
+```
+
+**Option B — GitHub template:** click **Use this template**, clone your
+copy, then:
 
 ```sh
 cp .env.example .env
-just dev   # http://localhost:8081 (cargo watch reload)
+just dev   # → http://localhost:8081 (cargo watch reload)
 ```
 
-You get a fresh git repo with the starter. Needs Rust (rustup) + git,
-nothing else. (`just` via [casey/just](https://github.com/casey/just);
-without it, read the recipes in `justfile` — they are plain cargo
-commands.)
+### what to install (one-time)
 
-Verification + reset links print in the terminal in dev (`log` driver).
+- Rust 1.85+ via [rustup](https://rustup.rs) (`rustup --version`)
+- git (`git --version`)
+- just — [casey/just](https://github.com/casey/just)
+  (`cargo install just`, or `brew install just`)
+- cargo-watch (`cargo install cargo-watch`) — auto-reload behind `just dev`
+
+`just` is optional: without it, run the plain cargo commands from
+`justfile` instead. Verification + reset links print in the terminal in
+dev (`log` driver).
 
 ## vibecoder guide (no coding needed)
 
@@ -78,7 +92,8 @@ You never need to touch code or servers. Your AI agent does everything.
 
 ### 1. Develop locally
 
-One-time setup: install Rust (rustup.rs), then open this folder in your
+One-time setup: install the tools in
+[what to install](#what-to-install-one-time), then open this folder in your
 AI agent and say **"run the dev server"**. The agent starts it and gives
 you the URL (usually http://localhost:8081) — keep that tab open.
 
@@ -184,17 +199,9 @@ DB layer follows the [dulak](https://github.com/maulanashalihin/dulak) pattern
 
 ## Go vs Rust: which to pick?
 
-Same features, same `.env` names. Different tradeoffs
-(measured in [best-framework](https://github.com/maulanashalihin/best-framework)):
-
-| | Go (`fondasi`) | Rust (`fondasi-rust`) |
-|---|---|---|
-| raw SELECT / INSERT | faster (121k vs 110k SELECT, ~30k vs 26k INSERT) | slower |
-| SSR page (DB + 100 todos) | 30–38k rps | **83k rps (~2.5x)** |
-| binary | 15–34MB | 3.7MB |
-| clean build | 6–9s | ~19s |
-
-Pick Go for max raw DB throughput and faster builds. Pick Rust for the tiny binary and fast SSR list pages.
+Same features, same `.env` names. Verdict from the full-app numbers
+below: Rust serves the real app faster and ships a smaller release
+binary; Go builds much faster and iterates quicker.
 
 ### Full-app benchmark (Dec 2026)
 
@@ -224,6 +231,9 @@ concurrent writes favor Rust ~2.7× in successful inserts/s. An earlier run also
 caught Go silently dropping ~95% of concurrent writes (SQLite pragmas landed on
 random pool connections only) — fixed via `_pragma` in the DSN, alongside a
 static-path traversal guard and write-error propagation in both apps.
+
+Older micro-benchmarks ([best-framework](https://github.com/maulanashalihin/best-framework))
+point the same way: trivial endpoints tie, SSR render favors askama ~2.5x.
 
 ## configuration
 

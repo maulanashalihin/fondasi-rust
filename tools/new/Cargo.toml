@@ -1,0 +1,11 @@
+[package]
+name = "fondasi-new"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+description = "Scaffold a fresh app from the fondasi-rust starter"
+
+[[bin]]
+name = "fondasi-new"
+path = "src/main.rs"
