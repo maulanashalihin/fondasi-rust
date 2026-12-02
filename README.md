@@ -10,76 +10,33 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite)](https://www.sqlite.org/wal.html)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
+Production starter for small-team web apps: auth + CRUD + SQLite in
+one binary, one file. Rust port of
+[fondasi](https://github.com/maulanashalihin/fondasi) —
+`axum + SQLite (rusqlite, bundled — no system libs) + askama + argon2id`,
+HTMX/Alpine, refinery migrations.
+
 > **Safe for non-coders:** you never touch code — describe features in
 > words and your AI agent builds, tests, and deploys them. Start here:
 > [vibecoder guide](#vibecoder-guide-no-coding-needed).
 
-Rust port of [fondasi](https://github.com/maulanashalihin/fondasi):
-`axum + SQLite (rusqlite, bundled — no system libs) + askama + argon2id`,
-HTMX/Alpine, refinery migrations.
+## first time here? read this first
 
-- Auth: register / login / logout / forgot / reset (SHA256 token, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`)
-- Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (`instr`-based search, edit page)
-- Session: DB + HttpOnly SameSite cookie; read-once flash messages
-- Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
-- Type-checked `askama` templates + shared layout, 404/500 pages
-- Tailwind CSS via CLI, hashed-asset `manifest.json` + immutable cache for prod, plain names in dev
-- Security headers (CSP, nosniff, framing, referrer) + per-IP rate limiting on auth + graceful shutdown
-- Tested: `cargo test` (auth + verification E2E, prod CSRF, purge, todos/notes CRUD) + `cargo clippy -- -D warnings` + coverage on Codecov
-- Dev manager: auto-reload via cargo watch, lock file `.fondasi/dev.json`
-
-## stack
-
-| fondasi Go | fondasi-rust |
-|---|---|
-| chi | axum 0.8 |
-| modernc/sqlite + sqlc + goose | rusqlite (bundled) + r2d2 pool + refinery (embedded migrations) |
-| templ | askama (compiled, type-checked) |
-| argon2id | argon2 (RustCrypto, same PHC `$argon2id$v=19$m=65536,t=3,p=1`) |
-| nosurf CSRF | Double-Submit-Cookie middleware (prod only) |
-| session cookie | same `fondasi_session` semantics (HttpOnly, SameSite, Secure iff prod + TLS/proxy) |
-| mail log/smtp/resend/cloudflare | lettre (SMTP) + reqwest (APIs) |
-| slog JSON | tracing + JSON subscriber in prod |
-
-DB layer follows the [dulak](https://github.com/maulanashalihin/dulak) pattern
-(typed functions over raw SQL, one file per domain) — no SQL codegen.
-
-## why a Rust port?
-
-This port exists because of
-[best-framework](https://github.com/maulanashalihin/best-framework) —
-honest benchmarks for realistic SQLite apps (Go stdlib/chi/echo/gin/fiber
-vs Rust axum + rusqlite, same SQLite file in WAL mode with
-`busy_timeout=5000`, pool of 25, 5000 seeded rows, identical endpoints:
-`/hello`, `GET /users/:id`, `POST /users`, a 512KB static file, and an
-SSR page of 100 todos).
-
-What the numbers said (Mac localhost, 5s per scenario):
-
-- Raw HTTP: axum is fastest (138k rps hello) but everything does >120k —
-  irrelevant for real apps (DB + auth + JSON dominate).
-- SQLite read/write: Go wins across the board. Framework + driver
-  efficiency matter more than language here.
-- SSR: askama renders ~3x faster than templ (12 vs 37µs for 100 items,
-  83k vs 30–38k rps served) — real, but noise next to 0.1–1ms of DB work.
-- Static files: loopback-saturating everywhere (7–8GB/s, echo/gin ~5GB/s). On a real VPS everything
-  saturates a 1Gbps NIC first — cache headers (`immutable`) matter, not
-  the framework.
-- Binaries: 3.7MB (axum) vs 15–34MB (Go); clean build 19s vs 6–9s.
-- Hard lesson: SQLite pragmas must be set **per connection**
-  (`with_init` / DSN `_pragma`). A pooled `Exec` loop only hits random
-  connections and causes mass `SQLITE_BUSY` — see `src/db.rs`.
-
-So `fondasi-rust` is the production version of the `rust-axum` benchmark
-harness: same fondasi DX and auth flows, rebuilt on axum + rusqlite
-(bundled, no system libs) + askama + refinery. Pick it for the tiny
-binary and compile-checked templates — not for mythical DB speed (Go
-still wins there).
+- **Want an app without coding?** Skip to the
+  [vibecoder guide](#vibecoder-guide-no-coding-needed). You only talk,
+  the agent does the rest.
+- **Want to code / evaluate?** Read [why fondasi?](#why-fondasi) (2 min),
+  then [quickstart](#quickstart) to run it locally.
+- **Coming from fondasi Go?** Jump to
+  [Go vs Rust](#go-vs-rust-which-to-pick) — same flows, different tradeoffs.
+- **Ready to ship?** Jump to [deploy](#deploy).
 
 ## why fondasi?
 
-Most starters optimize for *demo day*. Fondasi optimizes for *year two*:
-still boring, still cheap, still secure.
+Most templates get you a pretty homepage fast, then leave auth,
+security, tests, and maintenance to you. Fondasi does those boring
+parts up front, so the app is still cheap, secure, and easy to run
+in year two.
 
 - **One binary, one file.** No Node, no bundler config, no managed-database
   bill. The app is a single binary (Rust, ~megabytes); the database is a
@@ -99,7 +56,7 @@ still boring, still cheap, still secure.
   process, one file, `journalctl` — nothing to learn when it breaks at
   2 AM.
 
-## start a new app
+## quickstart
 
 Use this template (GitHub → **Use this template**), then:
 
@@ -112,6 +69,8 @@ You get a fresh git repo with the starter. Needs Rust (rustup) + git,
 nothing else. (`just` via [casey/just](https://github.com/casey/just);
 without it, read the recipes in `justfile` — they are plain cargo
 commands.)
+
+Verification + reset links print in the terminal in dev (`log` driver).
 
 ## vibecoder guide (no coding needed)
 
@@ -191,16 +150,51 @@ Stay safe:
   (`journalctl -u fondasi-rust -e`) — don't guess-fix.
 - Before inviting real users, complete [Before you go live](#before-you-go-live).
 
-## email
+## what you get
 
-`EMAIL_DRIVER=log|smtp|resend|cloudflare` in `.env`:
+Everything below works out of the box and is covered by tests:
 
-- `log`: print to stdout via tracing (dev default — links land in the dev log)
-- `smtp`: `SMTP_URL=smtp://user:pass@host:587`, `FROM_EMAIL=...`
-- `resend`: `RESEND_API_KEY=re_...` → POST `https://api.resend.com/emails`
-- `cloudflare`: `CF_API_TOKEN` + `CF_ACCOUNT_ID` → POST `https://api.cloudflare.com/client/v4/accounts/{id}/email/sending/send`
+- Auth: register / login / logout / forgot / reset (SHA256 token, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`)
+- Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (`instr`-based search, edit page)
+- Session: DB + HttpOnly SameSite cookie; read-once flash messages
+- Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
+- Type-checked `askama` templates + shared layout, 404/500 pages
+- Tailwind CSS via CLI, hashed-asset `manifest.json` + immutable cache for prod, plain names in dev
+- Security headers (CSP, nosniff, framing, referrer) + per-IP rate limiting on auth + graceful shutdown
+- Tested: `cargo test` (auth + verification E2E, prod CSRF, purge, todos/notes CRUD) + `cargo clippy -- -D warnings` + coverage on Codecov
+- Dev manager: auto-reload via cargo watch, lock file `.fondasi/dev.json`
 
-Forgot-password always replies success (prevents user enumeration).
+## stack
+
+Same fondasi DX and auth flows as the Go version, rebuilt on Rust:
+
+| fondasi Go | fondasi-rust |
+|---|---|
+| chi | axum 0.8 |
+| modernc/sqlite + sqlc + goose | rusqlite (bundled) + r2d2 pool + refinery (embedded migrations) |
+| templ | askama (compiled, type-checked) |
+| argon2id | argon2 (RustCrypto, same PHC `$argon2id$v=19$m=65536,t=3,p=1`) |
+| nosurf CSRF | Double-Submit-Cookie middleware (prod only) |
+| session cookie | same `fondasi_session` semantics (HttpOnly, SameSite, Secure iff prod + TLS/proxy) |
+| mail log/smtp/resend/cloudflare | lettre (SMTP) + reqwest (APIs) |
+| slog JSON | tracing + JSON subscriber in prod |
+
+DB layer follows the [dulak](https://github.com/maulanashalihin/dulak) pattern
+(typed functions over raw SQL, one file per domain) — no SQL codegen.
+
+## Go vs Rust: which to pick?
+
+Same features, same `.env` names. Different tradeoffs
+(measured in [best-framework](https://github.com/maulanashalihin/best-framework)):
+
+| | Go (`fondasi`) | Rust (`fondasi-rust`) |
+|---|---|---|
+| raw SELECT / INSERT | faster (121k vs 110k SELECT, ~30k vs 26k INSERT) | slower |
+| SSR page (DB + 100 todos) | 30–38k rps | **83k rps (~2.5x)** |
+| binary | 15–34MB | 3.7MB |
+| clean build | 6–9s | ~19s |
+
+Pick Go for max raw DB throughput and faster builds. Pick Rust for the tiny binary and fast SSR list pages.
 
 ## configuration
 
@@ -219,9 +213,20 @@ Same names as fondasi Go (`.env` files are interchangeable):
 | `RESEND_API_KEY` | — | `re_...` |
 | `CF_API_TOKEN` / `CF_ACCOUNT_ID` | — | Cloudflare Email Service |
 
+Email drivers (`EMAIL_DRIVER=log|smtp|resend|cloudflare` in `.env`):
+
+- `log`: print to stdout via tracing (dev default — links land in the dev log)
+- `smtp`: `SMTP_URL=smtp://user:pass@host:587`, `FROM_EMAIL=...`
+- `resend`: `RESEND_API_KEY=re_...` → POST `https://api.resend.com/emails`
+- `cloudflare`: `CF_API_TOKEN` + `CF_ACCOUNT_ID` → POST `https://api.cloudflare.com/client/v4/accounts/{id}/email/sending/send`
+
+Forgot-password always replies success (prevents user enumeration).
+
 Prod refuses to boot with `EMAIL_DRIVER=log` or a localhost `BASE_URL`.
 
-## structure
+## development
+
+### structure
 
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
@@ -238,21 +243,13 @@ build.rs           # dev: plain names; release: hashed copies + manifest.json
 justfile           # dev lifecycle (cargo watch wrapper)
 ```
 
-## run
-
-```sh
-cp .env.example .env
-just dev
-# open http://localhost:8081 — verification + reset links print in the log (log driver)
-```
-
-## dev server: human vs agent (auto-reload via cargo watch)
+### dev server: human vs agent (auto-reload via cargo watch)
 
 - Human: `just dev` (foreground + auto-reload, Ctrl+C to stop).
 - AI agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`.
 - Editing `*.rs`/`*.html`/`*.css`/`*.svg` rebuilds automatically, no manual restart. Never run both at once: `dev-bg` refuses when the port is taken, `dev` refuses when the agent lock is live.
 
-## testing
+### testing
 
 ```sh
 cargo test            # unit + handler E2E (oneshot, temp-file DBs)
