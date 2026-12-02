@@ -300,8 +300,8 @@ Mac/Linux/Windows, including PowerShell/CMD). Without `just`, run
 ### testing
 
 ```sh
-cargo test            # unit + handler E2E (oneshot, temp-file DBs)
-cargo clippy --all-targets --tests -- -D warnings
+cargo test --workspace            # unit + handler E2E (oneshot, temp-file DBs) + tools
+cargo clippy --workspace --all-targets --tests -- -D warnings
 ```
 
 Coverage (llvm-cov) uploads to Codecov from CI on every push to `main`.

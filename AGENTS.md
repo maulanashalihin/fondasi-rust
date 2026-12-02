@@ -16,7 +16,7 @@ Guidelines for AI coding agents working on this repository.
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
 src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*)
 src/db.rs          # open + migrate; blocking() helper; Pool type
-src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes, purge (never edit by hand: there is no gen/ dir at all)
+src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes, purge — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
 src/auth/          # argon2 hash/verify, session + reset tokens
 src/cookies.rs     # cookie parsing helpers
 src/mail.rs        # drivers: log | smtp | resend | cloudflare
@@ -36,14 +36,17 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 
 - Human: `just dev` (foreground + auto-reload, Ctrl+C to stop).
 - Agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`, fresh DB `just dev-reset`.
+- Extra: `just smoke` (5-step live smoke test against the running server), `just css` (rebuild `app.css` from `input.css`).
 - All recipes call `tools/dev` (pure Rust, cross-platform — no bash/make needed). Without `just`, run `cargo run -p fondasi-dev -- <cmd>` from the repo root.
 - NEVER run both at once: `dev-bg` refuses when a human occupies the port; `dev` refuses when the agent lock is live.
 - Test: `cargo test --workspace` must be green + `cargo clippy --workspace --all-targets --tests -- -D warnings` clean before finishing.
 
 ## Dev server
 
-- Manager auto-installs `cargo-watch` on first use and auto-downloads the tailwind binary (`.tools/`) on first `just css` — no manual setup.
-- **DO NOT restart manually after editing `*.rs`/`*.html`/`*.css`/`*.svg`** — cargo watch auto-rebuilds + restarts, including the background server. Wait 2-3 seconds, then `just dev-status` to confirm.
+- First `dev-bg`/`dev` run may take minutes (one-time `cargo-watch` compile) — wait for "Server ready", do NOT interrupt.
+- You never source `.env` by hand — the manager loads it automatically (real env wins).
+- Manager auto-downloads the tailwind binary (`.tools/`) on first `just css` — no manual setup.
+- **DO NOT restart manually after editing `*.rs`/`*.html`/`*.css`/`*.js`/`*.svg`** — cargo watch auto-rebuilds + restarts, including the background server. Wait 2-3 seconds, then `just dev-status` to confirm.
 - **Manual restart ONLY when:** (1) server crash/hang, (2) `.env`/env changed (env is read at startup), (3) files outside the watch scope changed.
 - **Fresh DB:** `just dev-reset` (stop, delete local SQLite files, start — migrations re-run).
 
@@ -75,7 +78,7 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - Tests run in dev mode (CSRF not enforced, so `post()` needs no token). Prod CSRF is tested by swapping `state.cfg` to `env="prod"` + a non-`log` email driver, rebuilding the router, and expecting 400 (see `prod_csrf` in `handler/auth.rs`).
 - Test DB = temp file per test (`test_pool` / `AppState::test_with`), NEVER `:memory:` (each pool connection = a different DB). Static dir is also temp (`AppState.static_dir`).
 - `handler::router()` is shared by main and tests — new routes/middleware are automatically covered, no drift possible.
-- `cargo test` is 34 green right now; new features MUST add tests following the `T` pattern (register → act → assert DB + response, see `todos_ops`/`notes_ops`).
+- `cargo test --workspace` stays green; new features MUST add tests following the `T` pattern (register → act → assert DB + response, see `todos_ops`/`notes_ops`).
 
 ## Adding a feature (example: Posts)
 
@@ -92,7 +95,8 @@ Same 6 steps every time. Example: CRUD posts.
 
 - `src/handler/`: one file per domain (`auth.rs`, `todos.rs`, `notes.rs`, `errors.rs`). Split past ±300 lines.
 - `templates/`: one file per domain + `_list` partials for HTMX (`todos.html` vs `todos_list.html`). Full page vs partial: distinct suffixes, never generic names.
-- CSS: source lives only in `static/input.css`; `static/app.css` is build output (committed, rebuilt via `just css`) — never edit it by hand.
+- CSS: source lives only in `static/input.css`; `static/app.css` is build output (committed, rebuilt via `just css`) — never edit it by hand. New prose-heavy dirs (docs/, tools/) must be added to the `@source not` list in `input.css`, or their words leak into `app.css` as junk utilities.
+- Scaffolder `tools/new` mirrors this layout: new gitignored build-output dirs or repo-only files go in its strip list; new build-relevant renames go in its `rename_crate` (currently `Cargo.toml` + `justfile` + `Dockerfile` + workspace members); new prose-heavy dirs also go in `input.css` `@source not`.
 - Production assets: `build.rs` hashes `app.css`/`app.js`/`favicon.svg` → `manifest.json` ONLY on release builds; templates use `assets::path()` so output is plain (dev) or hashed (prod). Hashed files + `manifest.json` are build output — don't commit or edit them. `build.rs` MUST keep `cargo:rerun-if-changed=templates` (cargo doesn't know askama reads `.html` — without this the binary goes stale!).
 
 ## Deploy
