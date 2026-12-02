@@ -43,6 +43,7 @@ impl AppState {
         let tmp_static = dir.path().join("static");
         std::fs::create_dir_all(&tmp_static).unwrap();
         std::fs::write(tmp_static.join("app.js"), "x").unwrap();
+        std::fs::write(tmp_static.join("favicon.svg"), "<svg/>").unwrap();
         (Self { pool, cfg: Arc::new(cfg), mail, static_dir: tmp_static.to_str().unwrap().to_string() }, dir)
     }
 }
@@ -112,6 +113,7 @@ pub fn router(state: AppState) -> Router {
             get(serve_static).route_layer(middleware::from_fn(mw::security::cache_static)),
         )
         .route("/.well-known/security.txt", get(errors::security_txt))
+        .route("/favicon.ico", get(favicon))
         .layer(middleware::from_fn(mw::security::security_minimal));
     let html = Router::new()
         .route("/", get(home))
@@ -172,6 +174,24 @@ async fn require_auth(req: Request, next: middleware::Next) -> impl IntoResponse
         next.run(req).await
     } else {
         (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/login")], String::new()).into_response()
+    }
+}
+
+// Browsers request /favicon.ico unprompted on every fresh visit. Serve the
+// hashed favicon (immutable, like Go) instead of a full-stack 404 page.
+// Fixed filename — no user input, so no traversal check needed.
+async fn favicon(State(s): State<AppState>) -> impl IntoResponse {
+    let full = format!("{}/{}", s.static_dir.trim_end_matches('/'), crate::assets::file("favicon.svg"));
+    match tokio::fs::read(&full).await {
+        Ok(b) => (
+            [
+                (header::CONTENT_TYPE, "image/svg+xml"),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            ],
+            b,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
 }
 
@@ -252,6 +272,33 @@ mod tests {
         // Legit files still serve.
         let (s, b) = t.get("/static/app.js").await;
         assert!(s == StatusCode::OK && b == "x", "{b}");
+    }
+
+    #[tokio::test]
+    async fn cache_contract_machine_vs_html() {
+        let mut t = testsupport::T::new(true);
+        // HTML pages: full CSP + private, no-store (personalized + CSRF forms).
+        let (s, h, _) = t.get_full("/").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(h.get("content-security-policy").is_some(), "HTML must carry CSP");
+        assert_eq!(h.get("cache-control").unwrap(), "private, no-store");
+        // Machine endpoints: minimal headers, no cookies, no CSP.
+        for uri in ["/healthz", "/.well-known/security.txt", "/static/app.js", "/favicon.ico"] {
+            let (s, h, _) = t.get_full(uri).await;
+            assert_eq!(s, StatusCode::OK, "{uri}");
+            assert!(h.get("content-security-policy").is_none(), "{uri} must not carry CSP");
+            assert!(h.get("set-cookie").is_none(), "{uri} must not set cookies");
+        }
+        // Truly static bytes may be shared-cached; health checks must not.
+        let (_, h, _) = t.get_full("/.well-known/security.txt").await;
+        assert_eq!(h.get("cache-control").unwrap(), "public, max-age=3600");
+        let (_, h, _) = t.get_full("/healthz").await;
+        assert!(h.get("cache-control").is_none(), "healthz must not declare cacheability");
+        // Favicon: hashed bytes served immutable (mirrors Go's /favicon.ico).
+        let (s, h, b) = t.get_full("/favicon.ico").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("<svg"), "favicon body");
+        assert_eq!(h.get("cache-control").unwrap(), "public, max-age=31536000, immutable");
     }
 
     #[test]

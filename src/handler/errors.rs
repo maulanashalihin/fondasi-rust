@@ -25,7 +25,11 @@ async fn not_found(req: axum::extract::Request) -> impl IntoResponse {
 
 pub(crate) async fn security_txt() -> impl IntoResponse {
     (
-        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            // Truly static bytes, no cookies, no CSRF: safe for shared caches.
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+        ],
         "Contact: https://github.com/maulanashalihin/fondasi-rust/security/advisories/new\nExpires: 2030-01-01T00:00:00Z\nPreferred-Languages: en\n",
     )
 }

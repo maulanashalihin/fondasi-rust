@@ -42,12 +42,19 @@ static MINIMAL_HEADERS: LazyLock<Vec<(HeaderName, HeaderValue)>> = LazyLock::new
 
 /// Standard security headers (mirrors fondasi middleware/security.go).
 /// unsafe-eval is REQUIRED for hx-on:* + Alpine (expression compilation).
+/// Cache-Control: all pages using this stack render user-specific content
+/// and CSRF forms, so shared caches must not store them and the browser
+/// must not serve stale copies (a cached form carries a dead CSRF token).
 pub async fn security(req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
     for (k, v) in FULL_HEADERS.iter() {
         h.insert(k, v.clone());
     }
+    // Default only: route-specific caching (e.g. immutable static assets)
+    // wins when already set further down the stack.
+    h.entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("private, no-store"));
     resp
 }
 

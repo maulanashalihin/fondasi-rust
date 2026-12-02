@@ -75,6 +75,10 @@ impl T {
         (s, b)
     }
 
+    pub async fn get_full(&mut self, uri: &str) -> (StatusCode, HeaderMap, String) {
+        self.call("GET", uri, None, false).await
+    }
+
     pub async fn post(&mut self, uri: &str, form: &str) -> (StatusCode, HeaderMap, String) {
         self.call("POST", uri, Some(form), false).await
     }
