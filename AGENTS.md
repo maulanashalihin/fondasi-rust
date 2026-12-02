@@ -27,21 +27,25 @@ src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupp
 migrations/        # refinery: V{n}__{name}.sql
 templates/         # *.html: layout + pages + _list partials (askama, compiled)
 static/            # input.css (source), app.css (built, committed), favicon.svg; manifest.json release-only
-justfile           # dev lifecycle (cargo watch wrapper)
+tools/new          # `fondasi-new` app scaffolder (install time only)
+tools/dev          # dev lifecycle manager (pure Rust, cross-platform)
+justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cmd>
 ```
 
 ## Commands
 
-- Dev foreground: `just dev` (cargo watch, Ctrl+C stops).
-- Agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`.
-- NEVER run both at once: two-way guard (dev-bg refuses when a human occupies the port; dev refuses when the agent lock is live).
-- Test: `cargo test` must be green + `cargo clippy --all-targets --tests -- -D warnings` clean before finishing.
+- Human: `just dev` (foreground + auto-reload, Ctrl+C to stop).
+- Agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`, fresh DB `just dev-reset`.
+- All recipes call `tools/dev` (pure Rust, cross-platform — no bash/make needed). Without `just`, run `cargo run -p fondasi-dev -- <cmd>` from the repo root.
+- NEVER run both at once: `dev-bg` refuses when a human occupies the port; `dev` refuses when the agent lock is live.
+- Test: `cargo test --workspace` must be green + `cargo clippy --workspace --all-targets --tests -- -D warnings` clean before finishing.
 
 ## Dev server
 
-- **DO NOT restart manually after editing `*.rs`/`*.html`/`*.css`/`*.svg`** — cargo watch auto-rebuilds + restarts. Wait 2-3 seconds, then `just dev-status` to confirm.
-- **Manual restart ONLY when:** (1) server crash/hang, (2) `.env`/env changed (env is read at startup), (3) files outside the code scope changed.
-- **Fresh DB:** there is no `dev-reset` recipe — stop the server, delete `data/app.db*`, start again (migrations re-run).
+- Manager auto-installs `cargo-watch` on first use and auto-downloads the tailwind binary (`.tools/`) on first `just css` — no manual setup.
+- **DO NOT restart manually after editing `*.rs`/`*.html`/`*.css`/`*.svg`** — cargo watch auto-rebuilds + restarts, including the background server. Wait 2-3 seconds, then `just dev-status` to confirm.
+- **Manual restart ONLY when:** (1) server crash/hang, (2) `.env`/env changed (env is read at startup), (3) files outside the watch scope changed.
+- **Fresh DB:** `just dev-reset` (stop, delete local SQLite files, start — migrations re-run).
 
 ## Auth flows (do not break)
 
@@ -66,7 +70,7 @@ justfile           # dev lifecycle (cargo watch wrapper)
 
 ## Testing
 
-- `cargo test` must be green + `cargo clippy --all-targets --tests -- -D warnings` clean before finishing.
+- `cargo test --workspace` must be green + `cargo clippy --workspace --all-targets --tests -- -D warnings` clean before finishing.
 - Harness is `handler::testsupport::T`: `T::login(email)` = register→verify→login with automatic cookie jar; `get`/`post`/`hx_post` helpers; `T::anon(&state)` for logged-out cases; `q(&state, sql)` for scalar DB assertions.
 - Tests run in dev mode (CSRF not enforced, so `post()` needs no token). Prod CSRF is tested by swapping `state.cfg` to `env="prod"` + a non-`log` email driver, rebuilding the router, and expecting 400 (see `prod_csrf` in `handler/auth.rs`).
 - Test DB = temp file per test (`test_pool` / `AppState::test_with`), NEVER `:memory:` (each pool connection = a different DB). Static dir is also temp (`AppState.static_dir`).
@@ -82,7 +86,7 @@ Same 6 steps every time. Example: CRUD posts.
 3. **Routes**: merge ~5 lines inline in `handler::router()` (the single registry — never create per-file registration, never register elsewhere). One URL namespace per file; wrap private pages with the `require_auth` layer.
 4. **Templates**: `templates/posts.html` (+ `templates/posts_list.html` partial for HTMX swaps). New pages use `templates::Ctx` + `page()`; every POST form gets the hidden `csrf_token` input.
 5. **Tests**: `src/handler/` test using `testsupport::T` (`T::login` → act → assert DB + response, see `todos_ops`).
-6. **Verify**: `cargo clippy --all-targets --tests -- -D warnings`, `cargo test`, manual check on dev server (cargo watch auto-reloads — just wait 2-3s and refresh).
+6. **Verify**: `cargo clippy --workspace --all-targets --tests -- -D warnings`, `cargo test --workspace`, manual check on dev server (auto-reloads — just wait 2-3s and refresh).
 
 ## File splitting rules
 

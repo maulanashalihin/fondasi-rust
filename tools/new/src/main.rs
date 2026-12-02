@@ -127,9 +127,9 @@ fn rewrite_file(path: &Path, from: &str, to: &str) {
     let _ = fs::write(path, text.replace(from, to));
 }
 
-/// Replace the template crate name in build-relevant files, and drop the
-/// `[workspace]` block (it only exists so `fondasi-new` itself is
-/// installable — scaffolded apps are standalone).
+/// Replace the template crate name in build-relevant files; shrink the
+/// `[workspace]` block to the dev manager (the installer itself is
+/// one-time and never ships in scaffolded apps).
 /// Prompts/README keep template defaults (deploy fills them in later).
 fn rename_crate(root: &Path, new_name: &str) {
     for rel in ["Cargo.toml", "justfile", "Dockerfile"] {
@@ -138,11 +138,11 @@ fn rename_crate(root: &Path, new_name: &str) {
     let manifest = root.join("Cargo.toml");
     if let Ok(bytes) = fs::read(&manifest) {
         if let Ok(mut text) = String::from_utf8(bytes) {
-            if let Some(i) = text.find("\n[workspace]") {
-                text.truncate(i);
-                text.push('\n');
-                let _ = fs::write(&manifest, text);
-            }
+            text = text.replace(
+                "members = [\"tools/new\", \"tools/dev\"]",
+                "members = [\"tools/dev\"]",
+            );
+            let _ = fs::write(&manifest, text);
         }
     }
 }
@@ -161,7 +161,7 @@ fn strip_template_outputs(root: &Path) {
         ".fondasi",
         "data",
         "target",
-        "tools", // the installer lives here, not in scaffolded apps
+        "tools/new", // the installer is one-time, not part of scaffolded apps
         ".tools",
         "Cargo.lock",
         "lcov.info",
@@ -349,19 +349,20 @@ mod tests {
     }
 
     #[test]
-    fn rename_drops_workspace_block() {
+    fn rename_drops_installer_member() {
         let dir = std::env::temp_dir().join(format!("fondasi-new-ws-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("Cargo.toml"),
-            "[package]\nname = \"fondasi-rust\"\n\n[workspace]\nmembers = [\"tools/new\"]\n",
+            "[package]\nname = \"fondasi-rust\"\n\n[workspace]\nmembers = [\"tools/new\", \"tools/dev\"]\n",
         )
         .unwrap();
         rename_crate(&dir, "my-app");
         let out = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(out.contains("name = \"my-app\""));
-        assert!(!out.contains("[workspace]"));
+        assert!(out.contains("members = [\"tools/dev\"]"));
+        assert!(!out.contains("tools/new"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

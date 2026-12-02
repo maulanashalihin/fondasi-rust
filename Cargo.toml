@@ -37,5 +37,5 @@ tower = { version = "0.5", features = ["util"] }
 sha2 = "0.10"
 
 [workspace]
-members = ["tools/new"]
+members = ["tools/new", "tools/dev"]
 default-members = ["."]

@@ -1,55 +1,30 @@
-# fondasi-rust dev lifecycle (mirrors fondasi Go scripts/dev UX).
-# Two-way guard: dev-bg refuses when a human occupies the port; dev refuses
-# when the agent lock is live. Lock: .fondasi/dev.json {"pid":N,"port":P}.
+# fondasi-rust dev lifecycle — thin wrapper over tools/dev (pure Rust,
+# cross-platform: Mac/Linux/Windows, PowerShell/CMD/Git Bash all fine).
+# Manager: cargo run -p fondasi-dev -- <cmd>. Without just, run that
+# command directly from the repo root instead.
 
-PORT := env("PORT", "8081")
-LOCK := ".fondasi/dev.json"
-LOG  := ".fondasi/dev.log"
-
-# foreground + auto-reload (Ctrl+C stop)
 dev:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    set -o allexport; [ -f .env ] && . ./.env; set +o allexport
-    if [ -f {{LOCK}} ]; then
-      pid=$(python3 -c "import json;print(json.load(open('{{LOCK}}'))['pid'])" 2>/dev/null || true)
-      if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
-        echo "refusing: agent server running (pid $pid). Use: just dev-logs / just dev-stop"; exit 1
-      fi
-    fi
-    cargo watch -q -x run
+    cargo run -q -p fondasi-dev -- run
 
-# detached for agents
 dev-bg:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    set -o allexport; [ -f .env ] && . ./.env; set +o allexport
-    if (echo > /dev/tcp/127.0.0.1/{{PORT}}) 2>/dev/null; then
-      echo "refusing: port {{PORT}} taken (human server?). Stop it first."; exit 1
-    fi
-    mkdir -p .fondasi
-    cargo build 2>&1 | tail -1
-    nohup ./target/debug/fondasi-rust > {{LOG}} 2>&1 < /dev/null &
-    echo "{\"pid\":$!,\"port\":{{PORT}}}" > {{LOCK}}
-    sleep 2; tail -3 {{LOG}} | cut -c1-160
+    cargo run -q -p fondasi-dev -- background
 
 dev-status:
-    #!/usr/bin/env bash
-    if [ -f {{LOCK}} ]; then cat {{LOCK}}; echo; fi
-    (echo > /dev/tcp/127.0.0.1/{{PORT}}) 2>/dev/null && echo "port {{PORT}}: LISTEN" || echo "port {{PORT}}: free"
+    cargo run -q -p fondasi-dev -- status
 
 dev-logs:
-    tail -50 {{LOG}}
+    cargo run -q -p fondasi-dev -- logs
 
 dev-stop:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    pid=$(python3 -c "import json;print(json.load(open('{{LOCK}}'))['pid'])")
-    kill "$pid" 2>/dev/null || true
-    rm -f {{LOCK}}
-    echo stopped
+    cargo run -q -p fondasi-dev -- stop
 
 dev-restart: dev-stop dev-bg
+
+dev-reset:
+    cargo run -q -p fondasi-dev -- reset
+
+smoke:
+    cargo run -q -p fondasi-dev -- smoke
 
 test:
     cargo test
@@ -58,6 +33,5 @@ test:
 build:
     cargo build --release
 
-# rebuild CSS from input (needs tailwind binary in .tools/ — see README)
 css:
-    ./.tools/tailwindcss -i static/input.css -o static/app.css --minify
+    cargo run -q -p fondasi-dev -- css

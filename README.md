@@ -79,12 +79,14 @@ just dev   # → http://localhost:8081 (cargo watch reload)
 - Rust 1.85+ via [rustup](https://rustup.rs) (`rustup --version`)
 - git (`git --version`)
 - just — [casey/just](https://github.com/casey/just)
-  (`cargo install just`, or `brew install just`)
-- cargo-watch (`cargo install cargo-watch`) — auto-reload behind `just dev`
+  (`cargo install just`, `brew install just`,
+  Windows: `winget install Casey.Just` or `scoop install just`) — optional but recommended;
+  without it, run `cargo run -p fondasi-dev -- <cmd>` directly
 
-`just` is optional: without it, run the plain cargo commands from
-`justfile` instead. Verification + reset links print in the terminal in
-dev (`log` driver).
+`cargo-watch` (auto-reload) and the tailwind binary are auto-installed/
+auto-downloaded by the dev manager on first use — nothing to do manually.
+
+Verification + reset links print in the terminal in dev (`log` driver).
 
 ## vibecoder guide (no coding needed)
 
@@ -112,7 +114,7 @@ Magic sentences when stuck (the agent knows these):
 - *"show me the logs"* — the agent reads the error for you.
 - *"restart the dev server"* — fixes 90% of weird states.
 - *"reset the database"* — wipes local data and starts fresh
-  (stop server, delete `data/app.db*`, start again).
+  (the agent runs `just dev-reset`).
 - *"run the tests"* — proves nothing broke before you continue.
 
 Notes: password-reset and verification links print in the agent's logs
@@ -279,14 +281,21 @@ migrations/        # refinery, embedded in the binary (V1__init.sql)
 templates/         # askama *.html: layout + pages + partials (todos_list, notes_list)
 static/            # input.css (source), app.css (built, committed), favicon.svg
 build.rs           # dev: plain names; release: hashed copies + manifest.json
-justfile           # dev lifecycle (cargo watch wrapper)
+justfile           # thin wrapper over tools/dev (pure Rust, cross-platform)
+tools/dev          # dev lifecycle manager (background/status/logs/stop/reset/css)
+tools/new          # `fondasi-new` app scaffolder (not shipped in scaffolded apps)
 ```
 
-### dev server: human vs agent (auto-reload via cargo watch)
+### dev server: human vs agent (auto-reload, cross-platform)
+
+`just` recipes are thin wrappers over `tools/dev` (pure Rust — works on
+Mac/Linux/Windows, including PowerShell/CMD). Without `just`, run
+`cargo run -p fondasi-dev -- <cmd>` directly from the repo root.
 
 - Human: `just dev` (foreground + auto-reload, Ctrl+C to stop).
-- AI agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`.
-- Editing `*.rs`/`*.html`/`*.css`/`*.svg` rebuilds automatically, no manual restart. Never run both at once: `dev-bg` refuses when the port is taken, `dev` refuses when the agent lock is live.
+- AI agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`, fresh DB `just dev-reset`.
+- Extra: `just smoke` (5-step live smoke test), `just css` (rebuild `app.css`; tailwind binary auto-downloads to `.tools/` on first run).
+- Editing `*.rs`/`*.html`/`*.css`/`*.svg` rebuilds automatically, no manual restart — including the background server. Never run both at once: `dev-bg` refuses when the port is taken, `dev` refuses when the agent lock is live.
 
 ### testing
 

@@ -16,7 +16,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview, clippy
-      - run: cargo test --locked
+      - run: cargo test --workspace --locked
       - name: coverage (llvm-cov)
         run: |
           cargo install cargo-llvm-cov --locked
@@ -28,5 +28,5 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           use_oidc: true
           fail_ci_if_error: false
-      - run: cargo clippy --all-targets --tests -- -D warnings
+      - run: cargo clippy --workspace --all-targets --tests -- -D warnings
       - run: cargo build --release

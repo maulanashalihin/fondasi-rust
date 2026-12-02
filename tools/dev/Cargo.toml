@@ -1,0 +1,11 @@
+[package]
+name = "fondasi-dev"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+description = "Dev server lifecycle manager for fondasi-rust (mirrors Go scripts/dev)"
+
+[[bin]]
+name = "fondasi-dev"
+path = "src/main.rs"
