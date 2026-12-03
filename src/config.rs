@@ -77,6 +77,41 @@ fn get_int(k: &str, def: i64) -> i64 {
     }
 }
 
+/// Load `.env` (repo root) into this process: real env wins, `.env` fills
+/// gaps. Missing file is not an error (prod uses real env / systemd
+/// EnvironmentFile). Minimal parser, mirrors `tools/dev` `load_dotenv`:
+/// `KEY=VALUE`, skips blanks/`#`, strips `export ` and quotes.
+pub fn load_dotenv(path: &str) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line).trim();
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        if key.is_empty()
+            || key.contains([' ', '\t', '"', '\''])
+            || env::var(key).is_ok()
+        {
+            continue;
+        }
+        let mut val = v.trim();
+        if val.len() >= 2
+            && ((val.starts_with('"') && val.ends_with('"'))
+                || (val.starts_with('\'') && val.ends_with('\'')))
+        {
+            val = &val[1..val.len() - 1];
+        }
+        env::set_var(key, val);
+    }
+}
+
 impl Config {
     pub fn load() -> Self {
         Self {
@@ -452,5 +487,44 @@ mod tests {
         env::remove_var("SLOW_QUERY_MS");
         assert_eq!(Config::load().slow_query_ms, 0);
         restore("SLOW_QUERY_MS", prev);
+    }
+
+    #[test]
+    fn dotenv_parsing_and_real_env_wins() {
+        let _guard = lock();
+        let dir = std::env::temp_dir().join(format!("fondasi-dotenv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(".env");
+        std::fs::write(
+            &p,
+            "# comment\n\nFONDASI_TEST_DOTENV_A=9090\nFONDASI_TEST_DOTENV_B=\"hello world\"\nexport FONDASI_TEST_DOTENV_C='a b'\nBAD LINE WITHOUT EQUALS\n",
+        )
+        .unwrap();
+        for k in ["FONDASI_TEST_DOTENV_A", "FONDASI_TEST_DOTENV_B", "FONDASI_TEST_DOTENV_C"] {
+            env::remove_var(k);
+        }
+        load_dotenv(p.to_str().unwrap());
+        assert_eq!(env::var("FONDASI_TEST_DOTENV_A").unwrap(), "9090");
+        assert_eq!(env::var("FONDASI_TEST_DOTENV_B").unwrap(), "hello world");
+        assert_eq!(env::var("FONDASI_TEST_DOTENV_C").unwrap(), "a b");
+        // Real env wins over the file.
+        env::set_var("FONDASI_TEST_DOTENV_A", "8080");
+        load_dotenv(p.to_str().unwrap());
+        assert_eq!(env::var("FONDASI_TEST_DOTENV_A").unwrap(), "8080");
+        for k in ["FONDASI_TEST_DOTENV_A", "FONDASI_TEST_DOTENV_B", "FONDASI_TEST_DOTENV_C"] {
+            env::remove_var(k);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn dotenv_missing_file_is_noop() {
+        let _guard = lock();
+        load_dotenv(
+            std::env::temp_dir()
+                .join("fondasi-dotenv-nonexistent")
+                .to_str()
+                .unwrap(),
+        );
     }
 }

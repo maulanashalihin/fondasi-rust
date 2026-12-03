@@ -16,6 +16,9 @@ use axum::middleware as axmw;
 
 #[tokio::main]
 async fn main() {
+    // `.env` first (real env wins): direct runs (`cargo run`) honor the
+    // same file the dev manager loads. Missing file is fine (prod).
+    config::load_dotenv(".env");
     let cfg = config::Config::load();
     if let Err(e) = cfg.validate() {
         eprintln!("{e}");
