@@ -128,6 +128,9 @@ the agent generates MUST meet this bar:
   banner partial), never a bare status the user can't see.
 - **Every control has hover, focus-visible, active, and disabled states.**
   Disabled = `disabled:` styles + actually disabled, not just grey paint.
+- **No emojis in UI.** No 🎉 ✅ ⚠️ in pages, buttons, flash messages, or
+  empty states — it reads as AI slop. Use words, color, and spacing for
+  tone; geometric glyphs (✓ ↩ × →) are fine when they function as icons.
 
 ## UI definition of done (no "asal jadi")
 
