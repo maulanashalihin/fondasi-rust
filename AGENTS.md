@@ -125,6 +125,29 @@ Rules:
   it and wait for screenshot complaints.
 - **Note every visual deviation** (commit message is enough) so diffs
   against Go stay intentional, never accidental.
+- **Match the vibe of the current shell layout.** Whatever you make must
+  look like it belongs to the existing shell (`web/templates/layout.html`):
+  light, clean, subtle borders, black primary buttons, no foreign objects.
+  A dark floating card in a light airy shell is a violation, not a feature —
+  adapt the pattern to the shell, never the other way around.
+
+### How to think about design ( eye first, code second )
+
+Correctness thinking (tests green, faithful to spec) does NOT transfer to
+visual work. For anything the user sees, apply this order:
+
+1. **Eye first.** The first question is never "is the markup right?" but
+   "what is the 2-second first impression?" If it reads dated, that is a
+   bug with the same severity as a failing test.
+2. **Reference the present, not the repo.** For every pattern (toast,
+   error, empty state, pagination) ask how best-in-class products solve it
+   *today* — never "how did Go do it back then?"
+3. **Subtract before adding.** The best fix is usually removing chrome
+   (boxes, dismiss buttons nobody needs, extra borders) — not decorating.
+   Modern mostly means what you dared to delete.
+4. **The browser is the court.** Light + dark + 360px, in a real browser,
+   before calling any visual work done. Markup diffs and single screenshots
+   don't count.
 
 ## UX bar (must feel like a React app)
 
