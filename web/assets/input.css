@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+/* CSS sources are the templates in web/templates. Tailwind v4 also
+   auto-scans the repo, so prose/code words would leak in as junk utilities
+   (e.g. "lowercase" from src/, "contents" from .github/) — exclude everything
+   except the templates to keep `just css` output deterministic. */
+@source "../templates/**/*.html";
+@source not "../../src";
+@source not "../../tools";
+@source not "../../prompts";
+@source not "../static";
+@source not "../../.github";
+@source not "../../migrations";
+@source not "../../**/*.md";
+@source not "../../**/*.rs";
+@source not "../../**/*.toml";
+@source not "../../**/*.sql";
+@source not "../../**/*.yml";
+@source not "../../**/*.txt";
+@source not "../../**/*.yaml";
+@source not "../../**/*.js";
+@source not "../../**/*.json";
+@source not "../../**/*.lock";
+
+@layer base {
+	/* Tailwind v4 preflight sets buttons to cursor:default.
+	   Restore the pointer affordance (disabled keeps default). */
+	button:not(:disabled) {
+		cursor: pointer;
+	}
+}

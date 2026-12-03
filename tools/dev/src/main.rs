@@ -383,12 +383,12 @@ fn cmd_css(root: &Path) -> i32 {
         }
     };
     let st = Command::new(&tw)
-        .args(["-i", "static/input.css", "-o", "static/app.css", "--minify"])
+        .args(["-i", "web/assets/input.css", "-o", "web/static/app.css", "--minify"])
         .current_dir(root)
         .status();
     match st {
         Ok(s) if s.success() => {
-            println!("css: static/app.css rebuilt");
+            println!("css: web/static/app.css rebuilt");
             0
         }
         _ => {

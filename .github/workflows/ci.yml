@@ -32,7 +32,7 @@ jobs:
       - name: css freshness (committed app.css matches input.css)
         run: |
           cargo run -p fondasi-dev -- css
-          git diff --exit-code -- static/app.css || (echo "stale app.css — run 'just css' and commit" && exit 1)
+          git diff --exit-code -- web/static/app.css || (echo "stale app.css — run 'just css' and commit" && exit 1)
       - run: cargo build --release
       - name: vulnerability scan (cargo audit)
         run: |

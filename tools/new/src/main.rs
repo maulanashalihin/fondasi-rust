@@ -165,12 +165,12 @@ fn strip_template_outputs(root: &Path) {
         ".tools",
         "Cargo.lock",
         "lcov.info",
-        "static/manifest.json",
+        "web/static/manifest.json",
     ] {
         remove_if_exists(&root.join(rel));
     }
     // Hashed static assets: <name>.<hex>.<ext> (sources have a single dot).
-    let static_dir = root.join("static");
+    let static_dir = root.join("web/static");
     if let Ok(entries) = fs::read_dir(&static_dir) {
         for e in entries.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();

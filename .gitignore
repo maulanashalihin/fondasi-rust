@@ -1,5 +1,5 @@
 
-!static/app.css
+!web/static/app.css
 .DS_Store
 .env
 .fondasi/
@@ -8,5 +8,5 @@
 data/
 deploy.env
 lcov.info
-static/*.*.*
-static/manifest.json
+web/static/*.*.*
+web/static/manifest.json

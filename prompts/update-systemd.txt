@@ -23,7 +23,7 @@ Steps:
    `ls -1t /var/backups/fondasi-rust-pre-* | tail -n +4 | xargs -r rm -f`.
 3. Pull latest code in /opt/fondasi-rust (`git pull`), then rebuild:
    `cargo build --release` (same user as first deploy).
-4. Copy the fresh binary + static dir into place (same as deploy step 5),
+4. Copy the fresh binary + web dir into place (same as deploy step 5),
    keeping ownership `fondasi-rust:fondasi-rust`.
 5. `systemctl restart fondasi-rust`, wait 5s, verify:
    - `systemctl is-active fondasi-rust` → active

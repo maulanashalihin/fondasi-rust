@@ -25,8 +25,9 @@ src/templates.rs   # Ctx + askama template structs (one per page/partial)
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true)
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
 migrations/        # rusqlite_migration: V{n}__{name}.sql, one M::up entry per file in src/db.rs
-templates/         # *.html: layout + pages + _list partials (askama, compiled)
-static/            # input.css (source), app.css (built, committed), favicon.svg; manifest.json release-only
+web/assets/       # input.css + app.js + favicon.svg (editable sources)
+web/static/       # app.css (built, committed) + hashed copies + manifest.json (release-only, gitignored)
+web/templates/    # *.html: layout + pages + _list partials (askama, compiled)
 tools/new          # `fondasi-new` app scaffolder (install time only)
 tools/dev          # dev lifecycle manager (pure Rust, cross-platform)
 justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cmd>
@@ -100,10 +101,10 @@ Same 6 steps every time. Example: CRUD posts.
 ## File splitting rules
 
 - `src/handler/`: one file per domain (`auth.rs`, `todos.rs`, `notes.rs`, `errors.rs`). Split past ±300 lines.
-- `templates/`: one file per domain + `_list` partials for HTMX (`todos.html` vs `todos_list.html`). Full page vs partial: distinct suffixes, never generic names.
-- CSS: source lives only in `static/input.css`; `static/app.css` is build output (committed, rebuilt via `just css`) — never edit it by hand. New prose-heavy dirs (docs/, tools/) must be added to the `@source not` list in `input.css`, or their words leak into `app.css` as junk utilities.
+- `web/templates/`: one file per domain + `_list` partials for HTMX (`todos.html` vs `todos_list.html`). Full page vs partial: distinct suffixes, never generic names.
+- CSS: source lives only in `web/assets/input.css`; `web/static/app.css` is build output (committed, rebuilt via `just css`) — never edit it by hand. Only `web/templates/**/*.html` is scanned (explicit `@source` + `@source not` for everything else in `input.css`); if you add a new text extension tailwind can read, add its `@source not` glob too, or prose words leak into `app.css` as junk utilities.
 - Scaffolder `tools/new` mirrors this layout: new gitignored build-output dirs or repo-only files go in its strip list; new build-relevant renames go in its `rename_crate` (currently `Cargo.toml` + `justfile` + `Dockerfile` + workspace members); new prose-heavy dirs also go in `input.css` `@source not`.
-- Production assets: `build.rs` hashes `app.css`/`app.js`/`favicon.svg` → `manifest.json` ONLY on release builds; templates use `assets::path()` so output is plain (dev) or hashed (prod). Hashed files + `manifest.json` are build output — don't commit or edit them. `build.rs` MUST keep `cargo:rerun-if-changed=templates` (cargo doesn't know askama reads `.html` — without this the binary goes stale!).
+- Production assets: `build.rs` hashes `app.css`/`app.js`/`favicon.svg` → `manifest.json` ONLY on release builds; templates use `assets::path()` so output is plain (dev) or hashed (prod). Hashed files + `manifest.json` are build output — don't commit or edit them. `build.rs` MUST keep `cargo:rerun-if-changed=web/templates` (cargo doesn't know askama reads `.html` — without this the binary goes stale!).
 
 ## Deploy
 

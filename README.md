@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="static/favicon.svg" width="128" alt="fondasi-rust logo">
+  <img src="web/static/favicon.svg" width="128" alt="fondasi-rust logo">
 </p>
 
 # fondasi-rust
@@ -128,7 +128,7 @@ it to stop the other one first.
 ### 2. Bring your own design
 
 Don't like the default look? The whole app shares one shell —
-`layout.html` in `templates/` — so swapping it re-skins every page at
+`layout.html` in `web/templates/` — so swapping it re-skins every page at
 once. Bring any sample (your own `index.html` works), paste it to your
 agent, and say:
 
@@ -142,7 +142,7 @@ What the agent must preserve (remind it if needed):
   flash banner block must survive the swap.
 - The nav must stay auth-aware (show login/register when logged out,
   email + logout when logged in) — never a static nav.
-- Sample CSS goes to `static/input.css`, images/fonts under `static/`.
+- Sample CSS goes to `web/assets/input.css`, images/fonts under `web/static/` (served as-is).
   No `onclick="..."` attributes and no inline `<script>` blocks (both
   blocked by our Content-Security-Policy) — use external files +
   `hx-on:` handlers instead.
@@ -293,8 +293,9 @@ src/auth|mail|cookies|assets|templates
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
 migrations/        # rusqlite_migration, embedded in the binary (V1__init.sql)
-templates/         # askama *.html: layout + pages + partials (todos_list, notes_list)
-static/            # input.css (source), app.css (built, committed), favicon.svg
+web/assets/        # input.css + app.js + favicon.svg (sources, edited)
+web/static/         # app.css (built via `just css`, committed) + hashed copies (release-only, gitignored)
+web/templates/      # askama *.html: layout + pages + partials (todos_list, notes_list)
 build.rs           # dev: plain names; release: hashed copies + manifest.json
 justfile           # thin wrapper over tools/dev (pure Rust, cross-platform)
 tools/dev          # dev lifecycle manager (background/status/logs/stop/reset/css)

@@ -35,7 +35,7 @@ async fn main() {
 
     let pool = db::open(&cfg.db_path);
     db::migrate(&pool);
-    assets::load("./static");
+    assets::load("./web/static");
     // Purge expired/used tokens on every boot (daily cron covers the rest).
     {
         let p = pool.clone();
@@ -52,7 +52,7 @@ async fn main() {
         pool: pool.clone(),
         cfg: Arc::new(cfg.clone()),
         mail: mail::new_sender(&cfg).into(),
-        static_dir: "./static".to_string(),
+        static_dir: "./web/static".to_string(),
     };
     let app = handler::router(state)
         .layer(crate::middleware::recover::layer())

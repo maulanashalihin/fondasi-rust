@@ -10,12 +10,12 @@ use std::collections::HashMap;
 fn main() {
     let profile = std::env::var("PROFILE").unwrap_or_default();
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    let dir = format!("{root}/static");
+    let dir = format!("{root}/web/static");
     let manifest_path = format!("{dir}/manifest.json");
     println!("cargo:rerun-if-changed={dir}/app.css");
     println!("cargo:rerun-if-changed={dir}/app.js");
     println!("cargo:rerun-if-changed={dir}/favicon.svg");
-    println!("cargo:rerun-if-changed=templates");
+    println!("cargo:rerun-if-changed=web/templates");
 
     if profile != "release" {
         // dev: make sure no hashed leftovers remain from a previous release build
