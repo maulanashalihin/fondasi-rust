@@ -99,7 +99,7 @@ Steps:
 11. Set up the daily purge+backup cron (SQLite has no replicas here — this is
     the only safety net). Needs sqlite3 on the server:
     ```
-    (crontab -l 2>/dev/null; echo '0 3 * * * sqlite3 /var/lib/fondasi-rust/app.db "DELETE FROM sessions WHERE expires_at < CURRENT_TIMESTAMP; DELETE FROM password_resets WHERE expires_at < CURRENT_TIMESTAMP OR used_at IS NOT NULL; DELETE FROM email_verifications WHERE expires_at < CURRENT_TIMESTAMP OR used_at IS NOT NULL;" && sqlite3 /var/lib/fondasi-rust/app.db ".backup /var/backups/fondasi-rust-daily-$(date +\%F).db" && ls -1t /var/backups/fondasi-rust-daily-* | tail -n +8 | xargs -r rm -f') | crontab -
+    (crontab -l 2>/dev/null; echo '0 3 * * * sqlite3 /var/lib/fondasi-rust/app.db "DELETE FROM sessions WHERE expires_at < strftime('\''\%s'\'','\''now'\''); DELETE FROM password_resets WHERE expires_at < strftime('\''\%s'\'','\''now'\'') OR used_at IS NOT NULL; DELETE FROM email_verifications WHERE expires_at < strftime('\''\%s'\'','\''now'\'') OR used_at IS NOT NULL;" && sqlite3 /var/lib/fondasi-rust/app.db ".backup /var/backups/fondasi-rust-daily-$(date +\%F).db" && ls -1t /var/backups/fondasi-rust-daily-* | tail -n +8 | xargs -r rm -f') | crontab -
     ```
     Keeps 7 daily dumps. Offsite copy (rclone/restic) strongly recommended.
 12. Save these four lines to `deploy.env` in the project root (gitignored):
