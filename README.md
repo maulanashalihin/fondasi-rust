@@ -286,7 +286,7 @@ Prod refuses to boot with `EMAIL_DRIVER=log` or a localhost `BASE_URL`.
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
 src/config.rs      # validated env config
-src/db.rs          # open + r2d2 pool (25) + migrate
+src/db.rs          # open + r2d2 pool (10) + migrate
 src/db/<domain>.rs # ONE typed fn per query, raw SQL (dulak pattern, NOT codegen)
 src/auth|mail|cookies|assets|templates
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover

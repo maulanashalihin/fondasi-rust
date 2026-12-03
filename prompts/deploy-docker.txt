@@ -40,7 +40,11 @@ Steps:
    (askama templates + hashed assets + release binary all build inside;
    needs network. A failed build fails HERE, before traffic moves —
    read the output, never assume success).
-6. Run it (replace the email vars with yours; smtp recommended to start):
+6. Ask the user for the env values FIRST — do NOT silently default.
+   Ask: real `https://...` domain (or `none`)? Email driver — `smtp`
+   (need `SMTP_URL` + `FROM_EMAIL`), `resend` (`RESEND_API_KEY`), or
+   `cloudflare` (`CF_API_TOKEN` + `CF_ACCOUNT_ID`)? Then run it
+   (replace the email vars with the user's answers; smtp recommended):
    ```
    docker run -d --name fondasi-rust-app --restart unless-stopped \
      -p APP_PORT:8081 \
@@ -48,12 +52,14 @@ Steps:
      -e EMAIL_DRIVER=smtp -e SMTP_URL=smtp://user:pass@host:587 \
      -e FROM_EMAIL=noreply@your-domain.com \
      -e REQUIRE_EMAIL_VERIFICATION=true \
+     -e TRUST_PROXY=true \
      -e DB_PATH=/data/app.db \
      -v /var/lib/fondasi-rust:/data \
      fondasi-rust:latest
    ```
    (If no domain yet: BASE_URL=http://SERVER_IP:<port>. Never use
-   EMAIL_DRIVER=log in prod — the app refuses to boot with it.)
+   EMAIL_DRIVER=log in prod — the app refuses to boot with it.
+   Behind Cloudflare/Caddy: keep TRUST_PROXY=true.)
 7. If the port is not in UFW rules, allow it: sudo ufw allow <port>/tcp.
 8. Verify: curl http://localhost:<port>/healthz should return 200, and
    `docker logs fondasi-rust-app` should show "fondasi listening" with

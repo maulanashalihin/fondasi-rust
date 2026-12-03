@@ -17,6 +17,10 @@ pub type Pool = Arc<r2d2::Pool<SqliteConnectionManager>>;
 /// Open the SQLite pool. Pragmas are set PER CONNECTION via with_init —
 /// a pooled Exec loop would only hit random connections and leave some
 /// without busy_timeout (lesson from best-framework benchmarks).
+/// `busy_timeout` comes FIRST so parallel cold-start inits wait on the
+/// WAL lock instead of failing immediately with "database is locked".
+/// max 10: SQLite is 1 writer + many readers; 25 idle connections only
+/// add lock contention and fd pressure.
 pub fn open(path: &str) -> Pool {
     if let Some(parent) = std::path::Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
@@ -25,12 +29,13 @@ pub fn open(path: &str) -> Pool {
     }
     let manager = SqliteConnectionManager::file(path).with_init(|c| {
         c.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+            "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
         )
     });
     Arc::new(
         r2d2::Pool::builder()
-            .max_size(25)
+            .max_size(10)
+            .min_idle(Some(1))
             .build(manager)
             .expect("build sqlite pool"),
     )

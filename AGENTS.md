@@ -4,7 +4,7 @@ Guidelines for AI coding agents working on this repository.
 
 ## Stack
 
-- **Rust 1.85** — axum 0.8 router, rusqlite (bundled, no system libs) + r2d2 pool (25).
+- **Rust 1.85** — axum 0.8 router, rusqlite (bundled, no system libs) + r2d2 pool (10).
 - **askama + HTMX + Alpine.js** — type-checked server templates, hypermedia partials, tiny client interactivity.
 - **rusqlite_migration** — migrations in `migrations/` (`V1__init.sql` style, `M::up(include_str!(...))` per file in `src/db.rs`), embedded in the binary (no codegen, no `make gen` step).
 - **argon2** (RustCrypto, same PHC as Go: `$argon2id$v=19$m=65536,t=3,p=1`); DB sessions + HttpOnly cookies.
