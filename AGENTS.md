@@ -40,6 +40,7 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - Extra: `just smoke` (5-step live smoke test against the running server), `just css` (rebuild `app.css` from `input.css`).
 - All recipes call `tools/dev` (pure Rust, cross-platform — no bash/make needed). Without `just`, run `cargo run -p fondasi-dev -- <cmd>` from the repo root.
 - NEVER run both at once: `dev-bg` refuses when a human occupies the port; `dev` refuses when the agent lock is live.
+- If any command reports a port/lock conflict: STOP and resolve it (`dev-status`/`dev-stop`) — never work around it with `cargo run`, `cargo watch`, or a repeated manager call. Workarounds spawn orphan servers that fight over the port.
 - Test: `cargo test --workspace` must be green + `cargo clippy --workspace --all-targets --tests -- -D warnings` clean before finishing.
 
 ## Dev server
