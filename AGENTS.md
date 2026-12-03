@@ -111,6 +111,21 @@ Same 6 steps every time. Example: CRUD posts.
 5. **Tests**: `src/handler/` test using `testsupport::T` (`T::login` → act → assert DB + response, see `todos_ops`).
 6. **Verify**: `cargo clippy --workspace --all-targets --tests -- -D warnings`, `cargo test --workspace`, manual check on dev server (auto-reloads — just wait 2-3s and refresh).
 
+## Design judgment (port, don't photocopy)
+
+fondasi Go is the **functional** reference (flows, auth semantics, copy,
+edge cases) — never the visual spec. Blind 1:1 ports ship decade-old taste.
+Rules:
+
+- **Match behavior, judge visuals.** Copy flows/copy/edge-cases from Go;
+  design every pixel as new work against current standards.
+- **Flag dated patterns BEFORE porting.** If a Go pattern looks old
+  (tinted full-width banners, bare error text, sharp boxes in a rounded
+  system), say so up front and propose the modern alternative — never ship
+  it and wait for screenshot complaints.
+- **Note every visual deviation** (commit message is enough) so diffs
+  against Go stay intentional, never accidental.
+
 ## UX bar (must feel like a React app)
 
 SSR + htmx/Alpine is an implementation choice, not a UX excuse. Every page
@@ -135,6 +150,10 @@ the agent generates MUST meet this bar:
 - **No emojis in UI.** No 🎉 ✅ ⚠️ in pages, buttons, flash messages, or
   empty states — it reads as AI slop. Use words, color, and spacing for
   tone; geometric glyphs (✓ ↩ × →) are fine when they function as icons.
+- **Looks current, not cloned.** No Bootstrap-era tinted banners, no bare
+  unstyled error text, no sharp boxes inside a rounded system. When in
+  doubt, pick the modern pattern (see Design judgment above) and note the
+  deviation.
 
 ## UI definition of done (no "asal jadi")
 
