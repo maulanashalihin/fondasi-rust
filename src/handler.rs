@@ -419,6 +419,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn forms_use_novalidate() {
+        // Native browser bubbles would shadow our designed server-side
+        // per-field errors — forms must opt out (novalidate).
+        let mut t = testsupport::T::new(true);
+        for uri in ["/register", "/login", "/forgot", "/reset?token=x", "/verify-resend"] {
+            let (s, b) = t.get(uri).await;
+            assert!(s == StatusCode::OK && b.contains("novalidate"), "{uri}: {b}");
+        }
+    }
+
+    #[tokio::test]
     async fn nav_underline_marks_current_page() {
         let mut t = testsupport::T::login("nav@t.id").await;
         let (s, b) = t.get("/todos").await;
