@@ -27,6 +27,15 @@
 	display: none !important;
 }
 
+/* htmx loading indicators: hidden until their request starts. */
+.htmx-indicator {
+	display: none;
+}
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+	display: inline;
+}
+
 @layer base {
 	/* Tailwind v4 preflight sets buttons to cursor:default.
 	   Restore the pointer affordance (disabled keeps default). */

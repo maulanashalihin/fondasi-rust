@@ -107,6 +107,28 @@ Same 6 steps every time. Example: CRUD posts.
 5. **Tests**: `src/handler/` test using `testsupport::T` (`T::login` → act → assert DB + response, see `todos_ops`).
 6. **Verify**: `cargo clippy --workspace --all-targets --tests -- -D warnings`, `cargo test --workspace`, manual check on dev server (auto-reloads — just wait 2-3s and refresh).
 
+## UX bar (must feel like a React app)
+
+SSR + htmx/Alpine is an implementation choice, not a UX excuse. Every page
+the agent generates MUST meet this bar:
+
+- **In-place response.** Mutations and filters (create/toggle/delete/live
+  search) swap only the affected region (`hx-target` + `hx-swap`) — never a
+  full reload. Navigational state (pagination `?page=`, edit pages) may
+  full-render since the URL itself changes.
+- **Focus never stolen.** Live regions re-render around the focused input,
+  never the input itself (swap `#list`, not the form). Test by typing in
+  search while results update.
+- **Loading is visible.** Any action that can take >~300ms gets an
+  `hx-indicator` element; the `.htmx-indicator` CSS hook already exists in
+  `web/assets/input.css`. No silent dead clicks.
+- **Errors surface.** htmx swaps only 2xx — a 4xx/5xx leaves the UI
+  unchanged and silent. Validate early (HTML `required`, lengths), and for
+  server failures return a swappable error fragment (200 with an error
+  banner partial), never a bare status the user can't see.
+- **Every control has hover, focus-visible, active, and disabled states.**
+  Disabled = `disabled:` styles + actually disabled, not just grey paint.
+
 ## UI definition of done (no "asal jadi")
 
 - Every interactive element MUST be clicked/toggled in a real browser
