@@ -38,3 +38,6 @@ build:
 
 css:
     cargo run -q -p fondasi-dev -- css
+
+js:
+    cargo run -q -p fondasi-dev -- js

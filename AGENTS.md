@@ -26,8 +26,8 @@ src/templates.rs   # Ctx + askama template structs (one per page/partial)
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true)
 src/handler/       # one file per domain: auth, todos, notes, admin (role-gated), errors (+ testsupport for tests)
 migrations/        # rusqlite_migration: 00001_name.sql, one table per file, one M::up entry per file in src/db.rs
-web/assets/       # input.css (+ future sources that need a build step)
-web/static/       # served files: app.css (built, committed), app.js + theme.js (sync pre-paint toggle) + favicon.svg (plain sources, committed) + hashed copies + manifest.json (release-only, gitignored)
+web/assets/       # sources, edited: input.css + app.js (ESM ok, vendor via relative import) + theme.js (sync pre-paint, never bundled)
+web/static/       # build outputs, committed: app.css (via `just css`) + app.js + theme.js (via `just js`) + favicon.svg + hashed copies + manifest.json (release-only, gitignored)
 web/templates/    # *.html: layout + pages + _list partials (askama, compiled)
 tools/new          # `fondasi-new` app scaffolder (install time only)
 tools/dev          # dev lifecycle manager (pure Rust, cross-platform)
@@ -153,6 +153,7 @@ the agent generates MUST meet this bar:
 - `src/handler/`: one file per domain (`auth.rs`, `todos.rs`, `notes.rs`, `errors.rs`). Split past ±500 lines of non-test code — tests stay colocated in the same file (idiomatic Rust); all auth flows live in `auth.rs` as one unit, don't split by flow.
 - `web/templates/`: one file per domain + `_list` partials for HTMX (`todos.html` vs `todos_list.html`). Full page vs partial: distinct suffixes, never generic names.
 - CSS: source lives only in `web/assets/input.css`; `web/static/app.css` is build output (committed, rebuilt via `just css`) — never edit it by hand. Only `web/templates/**/*.html` is scanned (explicit `@source` + `@source not` for everything else in `input.css`); if you add a new text extension tailwind can read, add its `@source not` glob too, or prose words leak into `app.css` as junk utilities.
+- JS: sources live only in `web/assets/app.js` (+ `theme.js`, sync pre-paint, never bundled); `web/static/app.js` + `web/static/theme.js` are build outputs (committed, rebuilt via `just js` — esbuild binary auto-downloads to `.tools/` on first run, like tailwind; bundling falls back to plain copy so it never blocks dev) — never edit them by hand. Vendor a lib by dropping its file under `web/assets/vendor/` and importing it relatively.
 - Scaffolder `tools/new` mirrors this layout: new gitignored build-output dirs or repo-only files go in its strip list; new build-relevant renames go in its `rename_crate` (currently `Cargo.toml` + `justfile` + `Dockerfile` + workspace members); new prose-heavy dirs also go in `input.css` `@source not`.
 - Production assets: `build.rs` hashes `app.css`/`app.js`/`favicon.svg` → `manifest.json` ONLY on release builds; templates use `assets::path()` so output is plain (dev) or hashed (prod). Hashed files + `manifest.json` are build output — don't commit or edit them. `build.rs` MUST keep `cargo:rerun-if-changed=web/templates` (cargo doesn't know askama reads `.html` — without this the binary goes stale!).
 

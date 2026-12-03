@@ -11,7 +11,7 @@
 //! ```
 //!
 //! Commands: run (= foreground, human), background, status, stop, logs,
-//! restart, smoke, guard, css, reset. Lock file: `.fondasi/dev.json`.
+//! restart, smoke, guard, css, js, reset. Lock file: `.fondasi/dev.json`.
 
 use std::env;
 use std::fs;
@@ -22,6 +22,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const TAILWIND_VERSION: &str = "v4.3.5";
+/// Pinned esbuild (mirrors Go `github.com/evanw/esbuild` — but Rust has no
+/// in-process API, so tools/dev downloads the platform binary instead).
+/// Binaries ship via npm platform tarballs (upstream publishes no GitHub
+/// binaries): https://registry.npmjs.org/@esbuild/<pkg>/-/<pkg>-<ver>.tgz
+const ESBUILD_VERSION: &str = "0.28.2";
 const READY_MARK: &str = "fondasi listening";
 
 #[derive(Debug)]
@@ -283,8 +288,7 @@ fn tailwind_asset() -> Result<&'static str, String> {
     }
 }
 
-fn ensure_tailwind(root: &Path) -> Result<PathBuf, String> {
-    let exe = if cfg!(windows) {
+fn ensure_tailwind(root: &Path) -> Result<PathBuf, String> {    let exe = if cfg!(windows) {
         "tailwindcss.exe"
     } else {
         "tailwindcss"
@@ -308,6 +312,74 @@ fn ensure_tailwind(root: &Path) -> Result<PathBuf, String> {
             .permissions();
         perm.set_mode(0o755);
         fs::set_permissions(&bin, perm).map_err(|e| format!("tailwind: {e}"))?;
+    }
+    Ok(bin)
+}
+
+/// npm platform package for this OS/arch (same matrix shape as tailwind).
+fn esbuild_pkg() -> Result<&'static str, String> {
+    if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
+        Ok("darwin-arm64")
+    } else if cfg!(target_os = "macos") {
+        Ok("darwin-x64")
+    } else if cfg!(target_os = "linux") && cfg!(target_arch = "aarch64") {
+        Ok("linux-arm64")
+    } else if cfg!(target_os = "linux") && cfg!(target_arch = "arm") {
+        Ok("linux-arm")
+    } else if cfg!(target_os = "linux") {
+        Ok("linux-x64")
+    } else if cfg!(target_os = "windows") && cfg!(target_arch = "aarch64") {
+        Ok("win32-arm64")
+    } else if cfg!(target_os = "windows") {
+        Ok("win32-x64")
+    } else {
+        Err("esbuild: unsupported OS/arch".into())
+    }
+}
+
+fn esbuild_tarball(pkg: &str) -> String {
+    format!("https://registry.npmjs.org/@esbuild/{pkg}/-/{pkg}-{ESBUILD_VERSION}.tgz")
+}
+
+fn ensure_esbuild(root: &Path) -> Result<PathBuf, String> {
+    let exe = if cfg!(windows) { "esbuild.exe" } else { "esbuild" };
+    let bin = root.join(".tools").join(exe);
+    if bin.is_file() {
+        return Ok(bin);
+    }
+    let pkg = esbuild_pkg()?;
+    println!("downloading esbuild {ESBUILD_VERSION} {pkg} (one-time)...");
+    let tgz = root.join(".tools").join(format!("esbuild-{ESBUILD_VERSION}-{pkg}.tgz"));
+    download_file(&esbuild_tarball(pkg), &tgz)?;
+    // Tarball layout: package/bin/esbuild[.exe]. System tar exists on
+    // macOS/Linux and Windows 10+; no extra deps.
+    let members = if cfg!(windows) { "package/bin/esbuild.exe" } else { "package/bin/esbuild" };
+    let st = Command::new("tar")
+        .args(["-xzf"])
+        .arg(&tgz)
+        .args(["-C", ".tools", members])
+        .current_dir(root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = fs::remove_file(&tgz);
+    match st {
+        Ok(s) if s.success() => {}
+        _ => return Err("esbuild: extract failed (need `tar`) — or place the esbuild binary at .tools/esbuild manually".into()),
+    }
+    let got = root.join(".tools").join(members);
+    if got != bin {
+        fs::rename(&got, &bin).map_err(|e| format!("esbuild: {e}"))?;
+    }
+    let _ = fs::remove_dir_all(root.join(".tools").join("package"));
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perm = fs::metadata(&bin)
+            .map_err(|e| format!("esbuild: {e}"))?
+            .permissions();
+        perm.set_mode(0o755);
+        fs::set_permissions(&bin, perm).map_err(|e| format!("esbuild: {e}"))?;
     }
     Ok(bin)
 }
@@ -349,7 +421,7 @@ fn download_file(url: &str, dest: &Path) -> Result<(), String> {
         }
     }
     Err(format!(
-        "could not download {url} — install curl, or place the tailwind binary at {} manually",
+        "could not download {url} — install curl, or place the binary at {} manually",
         dest.display()
     ))
 }
@@ -396,6 +468,47 @@ fn cmd_css(root: &Path) -> i32 {
             1
         }
     }
+}
+
+fn cmd_js(root: &Path) -> i32 {
+    let es = match ensure_esbuild(root) {
+        Ok(e) => e,
+        Err(e) => {
+            println!("{e}");
+            return 1;
+        }
+    };
+    // Bundle ESM (relative vendor imports resolve, like Go's esbuild API).
+    // Falls back to a plain copy when bundling fails so a bundler edge
+    // never blocks dev (mirrors Go bundleJS).
+    let st = Command::new(&es)
+        .args([
+            "web/assets/app.js",
+            "--bundle",
+            "--minify",
+            "--platform=browser",
+            "--target=es2017",
+            "--outfile=web/static/app.js",
+        ])
+        .current_dir(root)
+        .status();
+    match st {
+        Ok(s) if s.success() => {}
+        _ => {
+            println!("esbuild fallback to copy");
+            if fs::copy(root.join("web/assets/app.js"), root.join("web/static/app.js")).is_err() {
+                println!("js: copy fallback failed");
+                return 1;
+            }
+        }
+    }
+    // theme.js stays a separate sync file (pre-paint, never bundled).
+    if fs::copy(root.join("web/assets/theme.js"), root.join("web/static/theme.js")).is_err() {
+        println!("js: theme.js copy failed");
+        return 1;
+    }
+    println!("js: web/static/app.js + theme.js rebuilt");
+    0
 }
 
 fn cmd_background(root: &Path, port: &str) -> i32 {
@@ -703,7 +816,7 @@ fn cmd_reset(root: &Path, port: &str) -> i32 {
 }
 
 fn print_usage() {
-    eprintln!("usage: fondasi-dev {{run|background|status|stop|logs|restart|smoke|guard|css|reset}}");
+    eprintln!("usage: fondasi-dev {{run|background|status|stop|logs|restart|smoke|guard|css|js|reset}}");
 }
 
 fn main() {
@@ -732,6 +845,7 @@ fn main() {
         "smoke" => cmd_smoke(&root, &port),
         "guard" => cmd_guard(&root, &port),
         "css" => cmd_css(&root),
+        "js" => cmd_js(&root),
         "reset" => cmd_reset(&root, &port),
         _ => {
             print_usage();
@@ -796,6 +910,19 @@ mod tests {
         assert_eq!(header(&r, "location"), Some("/login"));
         assert_eq!(r.body, "hello");
         assert!(parse_response(b"garbage").is_none());
+    }
+
+    #[test]
+    fn esbuild_tarball_url() {
+        assert_eq!(
+            super::esbuild_tarball("darwin-arm64"),
+            format!(
+                "https://registry.npmjs.org/@esbuild/darwin-arm64/-/darwin-arm64-{}.tgz",
+                super::ESBUILD_VERSION
+            )
+        );
+        // current platform must have a package (or the function errors loudly)
+        assert!(super::esbuild_pkg().is_ok());
     }
 
     #[test]

@@ -14,7 +14,10 @@ fn main() {
     let manifest_path = format!("{dir}/manifest.json");
     println!("cargo:rerun-if-changed={dir}/app.css");
     println!("cargo:rerun-if-changed={dir}/app.js");
+    println!("cargo:rerun-if-changed={dir}/theme.js");
     println!("cargo:rerun-if-changed={dir}/favicon.svg");
+    println!("cargo:rerun-if-changed=web/assets/app.js");
+    println!("cargo:rerun-if-changed=web/assets/theme.js");
     println!("cargo:rerun-if-changed=web/templates");
 
     if profile != "release" {
@@ -33,7 +36,7 @@ fn main() {
     }
 
     let mut manifest = HashMap::new();
-    for name in ["app.css", "app.js", "favicon.svg"] {
+    for name in ["app.css", "app.js", "theme.js", "favicon.svg"] {
         let src = format!("{dir}/{name}");
         let Ok(bytes) = std::fs::read(&src) else { continue };
         let mut h = sha2::Sha256::new();

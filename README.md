@@ -38,10 +38,11 @@ security, tests, and maintenance to you. Fondasi does those boring
 parts up front, so the app is still cheap, secure, and easy to run
 in year two.
 
-- **One binary, one file.** No Node, no bundler config, no managed-database
+- **One binary, one file.** No Node, no npm, no managed-database
   bill. The app is a single binary (Rust, ~megabytes); the database is a
   single SQLite file. A $6 VPS runs it comfortably, and backup is copying
-  one file.
+  one file. (Tailwind + esbuild binaries auto-download once into `.tools/`
+  for local asset builds only — deploys use the committed outputs.)
 - **Safe out of the box.** argon2id passwords, CSRF on every form,
   rate-limited auth, security headers, HttpOnly sessions — the checklist
   items most starters leave as TODO are done *and covered by tests*.
@@ -184,7 +185,7 @@ Everything below works out of the box and is covered by tests:
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages
 - Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
 - Type-checked `askama` templates + shared layout, 404/500 pages
-- Tailwind CSS via CLI, hashed-asset `manifest.json` + immutable cache for prod, plain names in dev
+- Tailwind CSS + esbuild via auto-downloaded CLI binaries, hashed-asset `manifest.json` + immutable cache for prod, plain names in dev
 - Security headers (CSP, nosniff, framing, referrer) + per-IP rate limiting on auth + graceful shutdown
 - Tested: `cargo test` (auth + verification E2E, prod CSRF, purge, todos/notes CRUD) + `cargo clippy -- -D warnings` + coverage on Codecov
 - Dev manager: auto-reload via cargo watch, lock file `.fondasi/dev.json`
@@ -298,8 +299,8 @@ src/auth|mail|cookies|assets|templates
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
 migrations/        # rusqlite_migration, embedded in the binary (V1__init.sql)
-web/assets/        # input.css + app.js + favicon.svg (sources, edited)
-web/static/         # app.css (built via `just css`, committed) + hashed copies (release-only, gitignored)
+web/assets/        # input.css + app.js + theme.js (sources, edited; app.js bundles ESM via `just js`)
+web/static/         # app.css (built via `just css`, committed) + app.js + theme.js (built via `just js`, committed) + hashed copies (release-only, gitignored)
 web/templates/      # askama *.html: layout + pages + partials (todos_list, notes_list)
 build.rs           # dev: plain names; release: hashed copies + manifest.json
 justfile           # thin wrapper over tools/dev (pure Rust, cross-platform)
@@ -315,7 +316,7 @@ Mac/Linux/Windows, including PowerShell/CMD). Without `just`, run
 
 - Human: `just dev` (foreground + auto-reload, Ctrl+C to stop).
 - AI agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`, fresh DB `just dev-reset`.
-- Extra: `just smoke` (5-step live smoke test), `just css` (rebuild `app.css`; tailwind binary auto-downloads to `.tools/` on first run).
+- Extra: `just smoke` (5-step live smoke test), `just css` (rebuild `app.css`; tailwind binary auto-downloads to `.tools/` on first run), `just js` (bundle+minify `app.js`, copy `theme.js`; esbuild binary auto-downloads the same way).
 - Editing `*.rs`/`*.html`/`*.css`/`*.svg` rebuilds automatically, no manual restart — including the background server. Never run both at once: `dev-bg` refuses when the port is taken, `dev` refuses when the agent lock is live.
 
 ### testing
