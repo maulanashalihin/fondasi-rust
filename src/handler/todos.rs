@@ -82,11 +82,18 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<C
 }
 
 async fn toggle(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {
-    let u = ctx.user.unwrap();
+    let u = ctx.user.clone().unwrap();
+    let is_hx = ctx.headers.contains_key("hx-request");
     let pool = s.pool.clone();
     let wrote = db::blocking(&pool, move |c| db::todos::toggle(c, id, u.id)).await;
     if wrote.is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, "todo toggle failed").into_response();
+    }
+    if is_hx {
+        let pool = s.pool.clone();
+        let uid = ctx.user.clone().unwrap().id;
+        let rows = db::blocking(&pool, move |c| db::todos::list_page(c, uid, PER_PAGE, 0)).await.unwrap_or_default();
+        return Html(templates::s(templates::TodoListT { csrf: ctx.csrf.clone(), items: items_of(rows) })).into_response();
     }
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, "/todos".parse().unwrap());
@@ -128,6 +135,9 @@ mod tests {
         // undo button appears
         let (s, b) = t.get("/todos").await;
         assert!(s == StatusCode::OK && b.contains('↩'), "{b}");
+        // HTMX toggle returns the partial with flipped state
+        let (s, b) = t.hx_post(&format!("/todos/{id}/toggle"), "").await;
+        assert!(s == StatusCode::OK && b.contains('✓') && !b.contains("<html"), "{b}");
         // HTMX delete
         let (s, _) = t.hx_post(&format!("/todos/{id}/delete"), "").await;
         assert_eq!(s, StatusCode::OK);

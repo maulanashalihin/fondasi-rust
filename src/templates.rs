@@ -133,6 +133,7 @@ pub struct NotesT {
 #[derive(Template)]
 #[template(path = "notes_list.html")]
 pub struct NoteListT {
+    pub csrf: String,
     pub items: Vec<NoteItem>,
     pub q: String,
     pub is_empty: bool,

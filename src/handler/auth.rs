@@ -536,6 +536,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn prod_csrf_header_token() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+        let (mut state, _tmp) = AppState::test_with(true);
+        let _keep = _tmp;
+        state.cfg = std::sync::Arc::new(crate::config::Config { env: "prod".into(), email_driver: "smtp".into(), ..(*state.cfg).clone() });
+        let app = super::super::router(state);
+        // mint the csrf cookie
+        let r = Request::builder().uri("/login").body(Body::empty()).unwrap();
+        let resp = app.clone().oneshot(r).await.unwrap();
+        let tok = resp
+            .headers()
+            .get_all(axum::http::header::SET_COOKIE)
+            .iter()
+            .find_map(|v| v.to_str().ok()?.strip_prefix("fondasi_csrf=")?.split(';').next().map(str::to_string))
+            .expect("csrf cookie must be set");
+        // header token (what app.js sends for bare hx-post) passes CSRF;
+        // wrong password then re-renders login (200), not 400
+        let r = Request::builder()
+            .uri("/login")
+            .method("POST")
+            .header("x-csrf-token", &tok)
+            .header(axum::http::header::COOKIE, format!("fondasi_csrf={tok}"))
+            .header(axum::http::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("email=a%40b.c&password=password123"))
+            .unwrap();
+        let resp = app.oneshot(r).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn secure_cookie_follows_scheme() {
         use crate::config::Config;
         let mut h = HeaderMap::new();

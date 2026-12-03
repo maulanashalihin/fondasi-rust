@@ -69,7 +69,7 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
         .await
         .unwrap_or_default()
     };
-    let list = list_html(rows, &query);
+    let list = list_html(rows, &query, &ctx.csrf);
     // htmx live search (hx-get on the form + hx-push-url): swap only #list.
     // Direct visits and no-JS submits get the full page below.
     if ctx.headers.contains_key("hx-request") {
@@ -82,9 +82,9 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
     Html(render_page(&ctx, body))
 }
 
-fn list_html(rows: Vec<db::notes::NoteRow>, q: &str) -> String {
+fn list_html(rows: Vec<db::notes::NoteRow>, q: &str, csrf: &str) -> String {
     let is_empty = rows.is_empty();
-    templates::s(templates::NoteListT { items: items_of(rows), q: q.to_string(), is_empty })
+    templates::s(templates::NoteListT { csrf: csrf.to_string(), items: items_of(rows), q: q.to_string(), is_empty })
 }
 
 fn render_page(ctx: &Ctx, body: String) -> String {
@@ -109,7 +109,7 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
     if is_hx {
         let pool = s.pool.clone();
         let rows = db::blocking(&pool, move |c| db::notes::list_page(c, u.id, PER_PAGE, 0)).await.unwrap_or_default();
-        return Html(list_html(rows, "")).into_response();
+        return Html(list_html(rows, "", &ctx.csrf)).into_response();
     }
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, "/notes".parse().unwrap());
