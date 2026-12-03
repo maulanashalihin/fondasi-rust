@@ -61,14 +61,14 @@ in year two.
 **Option A — installer (recommended):**
 
 ```sh
-cargo install --git https://github.com/maulanashalihin/fondasi-rust --tag v0.1.0 fondasi-new
+cargo install --git https://github.com/maulanashalihin/fondasi-rust fondasi-new
 fondasi-new my-app
 cd my-app && just dev   # → http://localhost:8081
 ```
 
-Pinned to a release tag on purpose: scaffolding must never break on a
-random `main` commit. Bleeding edge (no stability promise): drop
-`--tag v0.1.0`. New releases bump the tag here (see releases).
+Tracks latest `main` (reproducible pin available: add `--tag vX.Y.Z`).
+`main` stays shippable: every push runs the full suite plus a scaffold
+smoke test in CI, so installing from HEAD is safe.
 
 **Option B — GitHub template:** click **Use this template**, clone your
 copy, then:

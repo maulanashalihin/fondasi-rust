@@ -34,6 +34,10 @@ jobs:
           cargo run -p fondasi-dev -- css
           git diff --exit-code -- web/static/app.css || (echo "stale app.css — run 'just css' and commit" && exit 1)
       - run: cargo build --release
+      - name: scaffold smoke test (installer tracks main)
+        run: |
+          cargo run -p fondasi-new -- /tmp/scaffold-smoke
+          cd /tmp/scaffold-smoke && cargo test --workspace --quiet
       - name: vulnerability scan (cargo audit)
         run: |
           cargo install cargo-audit --locked
