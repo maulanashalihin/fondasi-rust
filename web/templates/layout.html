@@ -7,12 +7,14 @@
 <script defer src="https://unpkg.com/alpinejs@3.17.5/dist/cdn.min.js" integrity="sha384-FYLKjwG3aohNhNZoVG8sY5ntunm+MqylL90Q+rT3OM7AwV9/BKFjk/RjoIpIgsI" crossorigin="anonymous"></script>
 <link rel="stylesheet" href="{{ crate::assets::path("app.css") }}"/>
 </head><body class="min-h-screen bg-gray-50 text-gray-900">
-<nav class="border-b bg-white"><div class="mx-auto max-w-3xl flex flex-wrap items-center gap-x-4 gap-y-2 p-4 sm:px-6">
+<nav class="border-b bg-white"><div class="mx-auto max-w-3xl flex flex-col gap-1 p-4 sm:flex-row sm:items-center sm:gap-x-4 sm:px-6">
+<div class="flex items-center gap-x-4">
 <a href="/" class="font-bold inline-flex items-center min-h-[44px]">fondasi</a><a href="/todos" class="inline-flex items-center min-h-[44px]">todos</a><a href="/notes" class="inline-flex items-center min-h-[44px]">notes</a>
-<span class="flex-1"></span>
-{% match user %}{% when Some with (email) %}<span class="text-sm text-gray-600 truncate max-w-[10rem] sm:max-w-xs">{{ email }}</span>
-<form method="POST" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"/><button class="underline inline-flex items-center min-h-[44px]">logout</button></form>
-{% when None %}<a href="/login" class="inline-flex items-center min-h-[44px]">login</a><a href="/register" class="inline-flex items-center min-h-[44px]">register</a>{% endmatch %}
+</div>
+<div class="flex items-center justify-between gap-3 sm:ml-auto sm:justify-end">
+{% match user %}{% when Some with (email) %}<span class="text-sm text-gray-600 truncate max-w-[12rem] sm:max-w-xs">{{ email }}</span>
+<form method="POST" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"/><button class="bg-black text-white text-sm px-3 min-h-[44px]">logout</button></form>
+{% when None %}<span class="flex gap-x-4"><a href="/login" class="inline-flex items-center min-h-[44px]">login</a><a href="/register" class="inline-flex items-center min-h-[44px]">register</a></span>{% endmatch %}
 </div></nav>
 <main class="mx-auto max-w-3xl p-4 sm:p-6">
 {% match flash %}{% when Some with (f) %}<p class="mb-4 border p-3 {% if f.kind == "success" %}border-green-300 bg-green-50 text-green-800{% else if f.kind == "error" %}border-red-300 bg-red-50 text-red-800{% else %}border-gray-300 bg-gray-50 text-gray-600{% endif %}">{{ f.msg }}</p>{% when None %}{% endmatch %}
