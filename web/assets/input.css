@@ -1,5 +1,10 @@
 @import "tailwindcss";
 
+/* Class-based dark mode (manual toggle): `dark:` follows `.dark` on <html>.
+   Initial value is set by web/static/theme.js (sync, pre-paint) from
+   localStorage, else OS prefers-color-scheme. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* CSS sources are the templates in web/templates. Tailwind v4 also
    auto-scans the repo, so prose/code words would leak in as junk utilities
    (e.g. "lowercase" from src/, "contents" from .github/) — exclude everything

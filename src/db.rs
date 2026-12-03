@@ -2,7 +2,10 @@ use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::params;
 use rusqlite_migration::{M, Migrations};
 use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Instant;
 
+pub mod jobs;
 pub mod models;
 pub mod notes;
 pub mod purge;
@@ -46,6 +49,22 @@ pub fn open(path: &str) -> Pool {
 /// `M::up(include_str!(...))` entry here — never edit a shipped file.
 /// Squashed once from V1__init + V2__user_name, so dev DBs created before
 /// the squash (user_version <= 2) are incompatible — wipe with `just dev-reset`.
+/// `REGISTERED` must list every file in `migrations/` (drift-catch test below).
+/// Not referenced by the migrator itself (it uses `include_str!` literals);
+/// the test compares this list against the directory.
+#[allow(dead_code)]
+pub const REGISTERED: &[&str] = &[
+    "00001_users.sql",
+    "00002_sessions.sql",
+    "00003_resets.sql",
+    "00004_verifications.sql",
+    "00005_todos.sql",
+    "00006_notes.sql",
+    "00007_notes_fts.sql",
+    "00008_jobs.sql",
+    "00009_role.sql",
+];
+
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
     Migrations::new(vec![
         M::up(include_str!("../migrations/00001_users.sql")).down("DROP TABLE users;"),
@@ -54,6 +73,11 @@ static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
         M::up(include_str!("../migrations/00004_verifications.sql")).down("DROP TABLE email_verifications;"),
         M::up(include_str!("../migrations/00005_todos.sql")).down("DROP TABLE todos;"),
         M::up(include_str!("../migrations/00006_notes.sql")).down("DROP TABLE notes;"),
+        M::up(include_str!("../migrations/00007_notes_fts.sql"))
+            .down("DROP TRIGGER IF EXISTS notes_au; DROP TRIGGER IF EXISTS notes_ad; DROP TRIGGER IF EXISTS notes_ai; DROP TABLE IF EXISTS notes_fts;"),
+        M::up(include_str!("../migrations/00008_jobs.sql")).down("DROP TABLE IF EXISTS jobs;"),
+        // 00009 has no real down (SQLite can't drop a column): no-op like Go.
+        M::up(include_str!("../migrations/00009_role.sql")).down("SELECT 1;"),
     ])
 });
 
@@ -62,6 +86,16 @@ static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
 pub fn migrate(pool: &Pool) {
     let mut conn = pool.get().expect("db conn for migrate");
     MIGRATIONS.to_latest(&mut conn).expect("migrate");
+}
+
+/// Slow-query threshold in ms (mirrors Go `SLOW_QUERY_MS`, 0 = off).
+/// Set once at boot from config; every `blocking()` call slower than this
+/// logs a warn (Go wraps sql.DB; here all DB access funnels through
+/// `blocking()`, so coverage is equivalent).
+static SLOW_MS: AtomicI64 = AtomicI64::new(0);
+
+pub fn set_slow_threshold(ms: i64) {
+    SLOW_MS.store(ms, Ordering::Relaxed);
 }
 
 /// Run a blocking DB closure on tokio's blocking pool. Never call rusqlite
@@ -75,12 +109,21 @@ where
     E: std::fmt::Display + Send + 'static,
 {
     let pool = pool.clone();
-    tokio::task::spawn_blocking(move || {
+    let start = Instant::now();
+    let out = tokio::task::spawn_blocking(move || {
         let mut conn = pool.get().map_err(|e| e.to_string())?;
         f(&mut conn).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    let threshold = SLOW_MS.load(Ordering::Relaxed);
+    if threshold > 0 {
+        let ms = start.elapsed().as_millis() as i64;
+        if ms >= threshold {
+            tracing::warn!(duration_ms = ms, threshold_ms = threshold, "slow query");
+        }
+    }
+    out
 }
 
 /// Ping for /healthz.
@@ -136,5 +179,41 @@ mod tests {
     async fn ping_ok() {
         let (pool, _conn) = super::testutil::test_pool();
         super::ping(&pool).await.unwrap();
+    }
+
+    /// Drift-catch: every `migrations/*.sql` file must have a matching
+    /// `M::up(include_str!(...))` entry (and vice versa). Adding a file
+    /// without registering it silently skips the migration on deploy.
+    #[test]
+    fn migrations_match_files_on_disk() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".sql"))
+            .collect();
+        files.sort();
+        let registered: Vec<&str> = super::REGISTERED.to_vec();
+        assert_eq!(files, registered, "migrations/ drifted from src/db.rs REGISTERED");
+    }
+
+    #[test]
+    fn all_registered_migrations_apply_cleanly() {
+        // Fresh DB must reach the latest version with every table present.
+        let (pool, conn) = super::testutil::test_pool();
+        let v: i64 =
+            conn.query_row("SELECT user_version FROM pragma_user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v as usize, super::REGISTERED.len());
+        for t in ["users", "sessions", "password_resets", "email_verifications", "todos", "notes", "jobs", "notes_fts"] {
+            let n: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?",
+                    [t],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(n, 1, "table {t} missing after migrate");
+        }
+        drop(pool);
     }
 }

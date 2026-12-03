@@ -18,16 +18,17 @@ pub struct DisplayUser {
     pub full: String,
     pub initial: String,
     pub email: String,
+    pub is_admin: bool,
 }
 
 impl DisplayUser {
-    pub fn new(full: String, email: String) -> Self {
+    pub fn new(full: String, email: String, is_admin: bool) -> Self {
         let initial = full
             .chars()
             .find(|c| c.is_alphanumeric())
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "?".to_string());
-        Self { full, initial, email }
+        Self { full, initial, email, is_admin }
     }
 }
 
@@ -83,6 +84,7 @@ macro_rules! frag {
 
 frag!(HomeT, "home.html" { user: Option<DisplayUser> });
 frag!(RegisterT, "register.html" { err: String, csrf: String });
+frag!(AdminT, "admin.html" { users: Vec<AdminUser>, total_users: i64, queue_depth: i64 });
 frag!(LoginT, "login.html" { err: String, csrf: String });
 frag!(ForgotT, "forgot.html" { sent: bool, csrf: String });
 frag!(ResetT, "reset.html" { err: String, token: String, csrf: String });
@@ -155,6 +157,13 @@ pub struct NoteItem {
     pub body: String,
 }
 
+#[derive(Clone)]
+pub struct AdminUser {
+    pub email: String,
+    pub role: String,
+    pub verified: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,7 +173,7 @@ mod tests {
         Ctx {
             title: "t",
             desc: "d",
-            user: Some(DisplayUser::new("Ada Lovelace".into(), "a@b.c".into())),
+            user: Some(DisplayUser::new("Ada Lovelace".into(), "a@b.c".into(), false)),
             csrf: "tok123".into(),
             flash: Some(Flash { kind: "success".into(), msg: "done!".into() }),
         }

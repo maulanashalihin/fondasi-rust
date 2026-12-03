@@ -144,6 +144,7 @@ mod tests {
             cf_account_id: "a".into(),
             require_email_verification: true,
             access_log: crate::config::AccessLogMode::On,
+            slow_query_ms: 0,
             log_level: "info".into(),
             trust_proxy: false,
         }

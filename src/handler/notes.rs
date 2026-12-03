@@ -61,7 +61,16 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
         .unwrap_or_default()
     } else {
         let q2 = query.clone();
+        let fq = db::notes::fts_query(&q2);
         db::blocking(&pool, move |c| {
+            // FTS5 prefix match first (bm25 ranking); LIKE fallback when the
+            // query has no usable tokens (symbols only) or FTS errors.
+            if !fq.is_empty() {
+                if let Ok(rows) = db::notes::search_page_fts(c, u.id, &fq, PER_PAGE, (page - 1) * PER_PAGE) {
+                    let total = db::notes::count_search_fts(c, u.id, &fq).unwrap_or(0);
+                    return Ok::<_, rusqlite::Error>((rows, total));
+                }
+            }
             let rows = db::notes::search_page(c, u.id, &q2, PER_PAGE, (page - 1) * PER_PAGE)?;
             let total = db::notes::count_search(c, u.id, &q2)?;
             Ok::<_, rusqlite::Error>((rows, total))
@@ -89,7 +98,7 @@ fn list_html(rows: Vec<db::notes::NoteRow>, q: &str, csrf: &str) -> String {
 
 fn render_page(ctx: &Ctx, body: String) -> String {
     templates::page(&templates::Ctx {
-        title: "notes", desc: "Your searchable notes.", user: ctx.user.clone().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone())),
+        title: "notes", desc: "Your searchable notes.", user: ctx.user.clone().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin())),
         csrf: ctx.csrf.clone(), flash: ctx.flash.clone(),
     }, body)
 }

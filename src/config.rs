@@ -40,6 +40,10 @@ pub struct Config {
     /// Per-request access log. Default on (Rails/Laravel behavior);
     /// `false` = silence, `errors` = only 4xx/5xx (quiet prod behind a proxy).
     pub access_log: AccessLogMode,
+    /// Log DB queries slower than this (ms). 0 = off.
+    /// `SLOW_QUERY_MS=100` is a sane prod default; dev stays quiet.
+    /// All DB access funnels through `db::blocking()`, which does the timing.
+    pub slow_query_ms: i64,
     /// Tracing verbosity (`error|warn|info|debug|trace`, full EnvFilter
     /// directives allowed, e.g. `fondasi_rust=debug`). `RUST_LOG`, when set,
     /// overrides this — same contract the Go port will read as `LOG_LEVEL`.
@@ -62,6 +66,13 @@ fn get_bool(k: &str, def: bool) -> bool {
     }
 }
 
+fn get_int(k: &str, def: i64) -> i64 {
+    match env::var(k) {
+        Ok(v) => v.trim().parse().unwrap_or(def),
+        _ => def,
+    }
+}
+
 impl Config {
     pub fn load() -> Self {
         Self {
@@ -80,6 +91,7 @@ impl Config {
                 Ok(v) if !v.is_empty() => AccessLogMode::parse(&v),
                 _ => AccessLogMode::On,
             },
+            slow_query_ms: get_int("SLOW_QUERY_MS", 0),
             log_level: get("LOG_LEVEL", "info"),
             trust_proxy: get_bool("TRUST_PROXY", false),
         }
@@ -88,18 +100,126 @@ impl Config {
     pub fn is_dev(&self) -> bool {
         self.env != "prod"
     }
+}
+
+/// Boot-blocking misconfiguration: one bad var plus its fix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub var: &'static str,
+    pub got: String,
+    pub want: &'static str,
+    pub fix: &'static str,
+}
+
+impl Config {
+
+    /// Every boot-blocking misconfiguration at once (fail-all, not
+    /// fail-one-fix-one). Mirrors fondasi Go `Config.Problems()`.
+    pub fn problems(&self) -> Vec<Problem> {
+        let mut out: Vec<Problem> = Vec::new();
+        match self.email_driver.as_str() {
+            "log" | "smtp" | "resend" | "cloudflare" => {}
+            _ => out.push(Problem {
+                var: "EMAIL_DRIVER",
+                got: self.email_driver.clone(),
+                want: "log|smtp|resend|cloudflare",
+                fix: "EMAIL_DRIVER=log (dev) or smtp|resend|cloudflare (prod) — see .env.example",
+            }),
+        }
+        if self.email_driver == "smtp" && self.smtp_url.is_empty() {
+            out.push(Problem {
+                var: "SMTP_URL",
+                got: "(empty)".into(),
+                want: "smtp://user:pass@host:587",
+                fix: "SMTP_URL=smtp://user:pass@host:587 — see .env.example",
+            });
+        }
+        if self.email_driver == "resend" && self.resend_key.is_empty() {
+            out.push(Problem {
+                var: "RESEND_API_KEY",
+                got: "(empty)".into(),
+                want: "re_...",
+                fix: "RESEND_API_KEY=re_... from resend.com — see .env.example",
+            });
+        }
+        if self.email_driver == "cloudflare" && self.cf_token.is_empty() {
+            out.push(Problem {
+                var: "CF_API_TOKEN",
+                got: "(empty)".into(),
+                want: "non-empty token",
+                fix: "CF_API_TOKEN=... + CF_ACCOUNT_ID=... — see .env.example",
+            });
+        }
+        if self.email_driver == "cloudflare" && self.cf_account_id.is_empty() {
+            out.push(Problem {
+                var: "CF_ACCOUNT_ID",
+                got: "(empty)".into(),
+                want: "non-empty account id",
+                fix: "CF_ACCOUNT_ID=... — see .env.example",
+            });
+        }
+        if self.env == "prod" && self.email_driver == "log" {
+            out.push(Problem {
+                var: "EMAIL_DRIVER",
+                got: "log".into(),
+                want: "smtp|resend|cloudflare",
+                fix: "EMAIL_DRIVER=smtp|resend|cloudflare (prod drops mail with log; password resets go nowhere) — see .env.example",
+            });
+        }
+        if self.env == "prod" && (self.base_url.is_empty() || self.base_url == "http://localhost:8081") {
+            out.push(Problem {
+                var: "BASE_URL",
+                got: if self.base_url.is_empty() { "(empty)".into() } else { self.base_url.clone() },
+                want: "https://your-domain",
+                fix: "BASE_URL=https://example.com (used in email links) — see .env.example",
+            });
+        }
+        if self.port.trim().is_empty() {
+            out.push(Problem {
+                var: "PORT",
+                got: "(empty)".into(),
+                want: "8081",
+                fix: "PORT=8081 — see .env.example",
+            });
+        }
+        if self.db_path.trim().is_empty() {
+            out.push(Problem {
+                var: "DB_PATH",
+                got: "(empty)".into(),
+                want: "./data/app.db",
+                fix: "DB_PATH=./data/app.db — see .env.example",
+            });
+        }
+        if !self.from_email.is_empty() && !self.from_email.contains('@') {
+            out.push(Problem {
+                var: "FROM_EMAIL",
+                got: self.from_email.clone(),
+                want: "you@example.com",
+                fix: "FROM_EMAIL=noreply@example.com — see .env.example",
+            });
+        }
+        out
+    }
+
+    /// Copy-pasteable table for boot logs.
+    pub fn format_problems(ps: &[Problem]) -> String {
+        let mut b = String::from("refusing to boot: fix env then restart (see .env.example):\n");
+        b.push_str("  VAR              GOT                  WANT                         FIX\n");
+        for p in ps {
+            let got = if p.got.len() > 20 { &p.got[..20] } else { &p.got };
+            b.push_str(&format!("  {:16} {:20} {:28} {}\n", p.var, got, p.want, p.fix));
+        }
+        b.trim_end().to_string()
+    }
 
     /// Mirror fondasi Go Validate(): refuse to boot in footgun configs.
     pub fn validate(&self) -> Result<(), String> {
-        if self.env == "prod" && self.email_driver == "log" {
-            return Err("refusing to boot: APP_ENV=prod with EMAIL_DRIVER=log drops all outgoing mail (password resets go nowhere) — set EMAIL_DRIVER to smtp, resend, or cloudflare".to_string());
+        let ps = self.problems();
+        if ps.is_empty() {
+            Ok(())
+        } else {
+            Err(Self::format_problems(&ps))
         }
-        if self.env == "prod"
-            && (self.base_url.is_empty() || self.base_url == "http://localhost:8081")
-        {
-            return Err("refusing to boot: APP_ENV=prod needs a real https BASE_URL".to_string());
-        }
-        Ok(())
     }
 }
 
@@ -135,12 +255,13 @@ mod tests {
             env: env_name.into(),
             email_driver: driver.into(),
             from_email: "noreply@example.com".into(),
-            smtp_url: "".into(),
-            resend_key: "".into(),
-            cf_token: "".into(),
-            cf_account_id: "".into(),
+            smtp_url: "smtp://u:p@h:587".into(),
+            resend_key: "re_test".into(),
+            cf_token: "tok".into(),
+            cf_account_id: "acc".into(),
             require_email_verification: true,
             access_log: AccessLogMode::On,
+            slow_query_ms: 0,
             log_level: "info".into(),
             trust_proxy: false,
         }
@@ -273,5 +394,49 @@ mod tests {
         assert!(test_cfg("prod", "resend", "https://example.com").validate().is_ok());
         assert!(test_cfg("dev", "log", "http://localhost:8081").validate().is_ok());
         assert!(test_cfg("dev", "log", "").validate().is_ok());
+    }
+
+    #[test]
+    fn problems_catches_every_bad_var() {
+        let mut c = test_cfg("prod", "bogus", "");
+        c.port = "".into();
+        c.db_path = "".into();
+        c.from_email = "not-an-email".into();
+        let ps = c.problems();
+        let vars: Vec<&str> = ps.iter().map(|p| p.var).collect();
+        for want in ["EMAIL_DRIVER", "BASE_URL", "PORT", "DB_PATH", "FROM_EMAIL"] {
+            assert!(vars.contains(&want), "missing {want} in {vars:?}");
+        }
+        // driver-specific keys
+        let mut c = test_cfg("dev", "smtp", "http://localhost:8081");
+        c.smtp_url = "".into();
+        assert!(c.problems().iter().any(|p| p.var == "SMTP_URL"));
+        c.email_driver = "resend".into();
+        c.resend_key = "".into();
+        assert!(c.problems().iter().any(|p| p.var == "RESEND_API_KEY"));
+        c.email_driver = "cloudflare".into();
+        c.cf_token = "".into();
+        c.cf_account_id = "".into();
+        assert!(c.problems().iter().any(|p| p.var == "CF_API_TOKEN"));
+        assert!(c.problems().iter().any(|p| p.var == "CF_ACCOUNT_ID"));
+        // clean config: no problems
+        assert!(test_cfg("dev", "log", "http://localhost:8081").problems().is_empty());
+        // table format renders every problem on its own line
+        let table = Config::format_problems(&ps);
+        assert!(table.contains("refusing to boot") && table.contains("FROM_EMAIL"), "{table}");
+        assert_eq!(table.lines().count(), ps.len() + 2);
+    }
+
+    #[test]
+    fn slow_query_ms_parses() {
+        let _guard = lock();
+        let prev = saved("SLOW_QUERY_MS");
+        env::set_var("SLOW_QUERY_MS", "100");
+        assert_eq!(Config::load().slow_query_ms, 100);
+        env::set_var("SLOW_QUERY_MS", "bogus");
+        assert_eq!(Config::load().slow_query_ms, 0);
+        env::remove_var("SLOW_QUERY_MS");
+        assert_eq!(Config::load().slow_query_ms, 0);
+        restore("SLOW_QUERY_MS", prev);
     }
 }

@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod auth;
 pub mod errors;
 pub mod todos;
@@ -25,6 +26,8 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub mail: Arc<dyn mail::Sender>,
     pub static_dir: String,
+    /// Boot time for /healthz uptime. Zero-ish in tests (Instant::now at setup).
+    pub started_at: std::time::Instant,
 }
 
 #[cfg(test)]
@@ -43,8 +46,9 @@ impl AppState {
         let tmp_static = dir.path().join("static");
         std::fs::create_dir_all(&tmp_static).unwrap();
         std::fs::write(tmp_static.join("app.js"), "x").unwrap();
+        std::fs::write(tmp_static.join("theme.js"), "x").unwrap();
         std::fs::write(tmp_static.join("favicon.svg"), "<svg/>").unwrap();
-        (Self { pool, cfg: Arc::new(cfg), mail, static_dir: tmp_static.to_str().unwrap().to_string() }, dir)
+        (Self { pool, cfg: Arc::new(cfg), mail, static_dir: tmp_static.to_str().unwrap().to_string(), started_at: std::time::Instant::now() }, dir)
     }
 }
 
@@ -60,7 +64,7 @@ fn new_log_sender() -> Arc<dyn mail::Sender> {
 }
 
 pub fn display_user(req: &Request) -> Option<crate::templates::DisplayUser> {
-    mw::session::current(req).map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone()))
+    mw::session::current(req).map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin()))
 }
 
 /// Ctx: per-request summary for handlers (no body — safe to combine with Form).
@@ -108,6 +112,7 @@ pub fn router(state: AppState) -> Router {
     let rl = mw::ratelimit::RateLimit::new(20).with_trust_proxy(state.cfg.trust_proxy);
     let machine = Router::new()
         .route("/healthz", get(healthz))
+        .route("/events", get(events))
         .route(
             "/static/{*path}",
             get(serve_static).route_layer(middleware::from_fn(mw::security::cache_static)),
@@ -115,12 +120,17 @@ pub fn router(state: AppState) -> Router {
         .route("/.well-known/security.txt", get(errors::security_txt))
         .route("/favicon.ico", get(favicon))
         .layer(middleware::from_fn(mw::security::security_minimal));
+    let admin_router = Router::new()
+        .route("/admin", get(admin::page))
+        .route_layer(middleware::from_fn(require_auth))
+        .route_layer(middleware::from_fn(require_role));
     let html = Router::new()
         .route("/", get(home))
         .merge(auth::routes().route_layer(middleware::from_fn_with_state(
             rl,
             auth_limit,
         )))
+        .merge(admin_router)
         .merge(errors::routes())
         .merge(todos::routes().route_layer(middleware::from_fn(require_auth)))
         .merge(notes::routes().route_layer(middleware::from_fn(require_auth)))
@@ -177,6 +187,15 @@ async fn require_auth(req: Request, next: middleware::Next) -> impl IntoResponse
     }
 }
 
+/// Mirrors Go `middleware.RequireRole("admin")`: anon -> login, non-admin -> 403.
+async fn require_role(req: Request, next: middleware::Next) -> impl IntoResponse {
+    match req.extensions().get::<mw::session::User>() {
+        None => (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/login")], String::new()).into_response(),
+        Some(u) if !u.is_admin() => (StatusCode::FORBIDDEN, "forbidden").into_response(),
+        _ => next.run(req).await.into_response(),
+    }
+}
+
 // Browsers request /favicon.ico unprompted on every fresh visit. Serve the
 // hashed favicon (immutable, like Go) instead of a full-stack 404 page.
 // Fixed filename — no user input, so no traversal check needed.
@@ -207,11 +226,94 @@ async fn home(req: Request) -> impl IntoResponse {
     Html(templates::page(&ctx, body))
 }
 
-async fn healthz(axum::extract::State(s): axum::extract::State<AppState>) -> impl IntoResponse {
-    match db::ping(&s.pool).await {
-        Ok(()) => (StatusCode::OK, "ok").into_response(),
-        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "unhealthy").into_response(),
+async fn healthz(axum::extract::State(s): axum::extract::State<AppState>, req: Request) -> impl IntoResponse {
+    if db::ping(&s.pool).await.is_err() {
+        if wants_json(&req) {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CONTENT_TYPE, "application/json")],
+                "{\"status\":\"unhealthy\",\"error\":\"db ping failed\"}".to_string(),
+            )
+                .into_response();
+        }
+        return (StatusCode::SERVICE_UNAVAILABLE, "unhealthy").into_response();
     }
+    if wants_json(&req) {
+        let mut body = format!("{{\"status\":\"ok\",\"env\":{:?},\"uptime\":{:?}", s.cfg.env, uptime(&s));
+        let pool = s.pool.clone();
+        if let Ok(n) = db::blocking(&pool, |c| db::jobs::count(c)).await {
+            body.push_str(&format!(",\"queue_depth\":{n}"));
+        }
+        body.push('}');
+        return ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+    }
+    (StatusCode::OK, "ok").into_response()
+}
+
+/// JSON when `?format=json` or `Accept: application/json` (mirrors Go wantsJSON).
+fn wants_json(req: &Request) -> bool {
+    if req.uri().query().is_some_and(|q| {
+        q.split('&').any(|p| {
+            let mut kv = p.splitn(2, '=');
+            kv.next() == Some("format") && kv.next() == Some("json")
+        })
+    }) {
+        return true;
+    }
+    req.headers()
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|part| part.trim().split(';').next().unwrap_or("").trim() == "application/json")
+}
+
+/// Truncated-second uptime like Go (`1m2s`, never sub-second noise).
+fn uptime(s: &AppState) -> String {
+    let secs = s.started_at.elapsed().as_secs();
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        format!("{}m{}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h{}m{}s", secs / 3600, (secs % 3600) / 60, secs % 60)
+    }
+}
+
+/// Payload for one SSE `health` event (also unit-tested directly).
+async fn health_payload(s: &AppState) -> String {
+    let pool = s.pool.clone();
+    let depth = db::blocking(&pool, |c| db::jobs::count(c)).await.unwrap_or(-1);
+    format!("{{\"uptime\":{:?},\"queue_depth\":{depth}}}", uptime(s))
+}
+
+/// Lightweight stats stream: first event immediate, then every 5s
+/// (mirrors Go Events). Plain EventSource, no HTMX extension needed.
+async fn events(State(s): State<AppState>) -> impl IntoResponse {
+    let first =
+        axum::response::sse::Event::default().event("health").data(health_payload(&s).await);
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let s2 = s.clone();
+    tokio::spawn(async move {
+        if tx.send(Ok::<_, std::convert::Infallible>(first)).await.is_err() {
+            return;
+        }
+        let mut t = tokio::time::interval(std::time::Duration::from_secs(5));
+        t.tick().await; // consume the immediate tick; loop ticks every 5s after
+        loop {
+            t.tick().await;
+            let ev =
+                axum::response::sse::Event::default().event("health").data(health_payload(&s2).await);
+            if tx.send(Ok(ev)).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut resp = axum::response::Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
+        .into_response();
+    resp.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    resp.headers_mut().insert("x-accel-buffering", "no".parse().unwrap());
+    resp
 }
 
 #[cfg(test)]
@@ -239,6 +341,84 @@ mod tests {
         let mut t = testsupport::T::new(true);
         let (s, b) = t.get("/healthz").await;
         assert!(s == StatusCode::OK && b == "ok", "{b}");
+    }
+
+    #[tokio::test]
+    async fn health_json_has_queue_depth() {
+        let mut t = testsupport::T::new(true);
+        // ?format=json
+        let (s, h, b) = t.get_full("/healthz?format=json").await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h.get("content-type").unwrap(), "application/json");
+        let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["status"], "ok");
+        assert!(v.get("queue_depth").is_some(), "health must include queue_depth, got {b}");
+        // Accept: application/json (raw request with header)
+        use axum::http::{HeaderValue, Request, header};
+        use tower::ServiceExt;
+        let req = Request::builder()
+            .uri("/healthz")
+            .header(header::ACCEPT, HeaderValue::from_static("application/json; charset=utf-8"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let resp = t.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(v.get("queue_depth").is_some(), "accept json must include queue_depth");
+    }
+
+    #[tokio::test]
+    async fn health_payload_carries_stats() {
+        let t = testsupport::T::new(true);
+        let p = super::health_payload(&t.state).await;
+        assert!(p.contains("queue_depth"), "{p}");
+        assert!(p.contains("uptime"), "{p}");
+    }
+
+    #[tokio::test]
+    async fn events_stream_first_event() {
+        use axum::http::Request;
+        use http_body_util::BodyExt;
+        use tower::ServiceExt;
+        let t = testsupport::T::new(true);
+        let req = Request::builder().uri("/events").body(axum::body::Body::empty()).unwrap();
+        let resp = t.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()["content-type"], "text/event-stream");
+        // first frame arrives immediately and carries the stats payload
+        let mut body = resp.into_body();
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+            .await
+            .expect("first SSE event must be immediate")
+            .expect("stream must not end")
+            .expect("frame must decode");
+        let bytes = frame.into_data().expect("data frame");
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(text.contains("event: health"), "{text}");
+        assert!(text.contains("queue_depth"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn theme_toggle_present() {
+        let mut t = testsupport::T::new(true);
+        let (s, b) = t.get("/").await;
+        assert_eq!(s, StatusCode::OK);
+        for want in ["theme.js", "id=\"theme-toggle\"", "aria-label=\"toggle dark mode\""] {
+            assert!(b.contains(want), "home must contain {want}");
+        }
+    }
+
+    #[tokio::test]
+    async fn nav_underline_marks_current_page() {
+        let mut t = testsupport::T::login("nav@t.id").await;
+        let (s, b) = t.get("/todos").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("<a href=\"/todos\" aria-current=\"page\""), "{b}");
+        assert!(!b.contains("<a href=\"/notes\" aria-current"), "{b}");
+        let (s, b) = t.get("/notes").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("<a href=\"/notes\" aria-current=\"page\""), "{b}");
     }
 
     #[tokio::test]

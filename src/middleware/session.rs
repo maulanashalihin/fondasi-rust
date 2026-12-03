@@ -8,12 +8,18 @@ pub struct User {
     pub id: i64,
     pub email: String,
     pub name: String,
+    pub role: String,
 }
 
 impl User {
     /// Display name: the user's name, or the email when unnamed.
     pub fn display(&self) -> String {
         if self.name.is_empty() { self.email.clone() } else { self.name.clone() }
+    }
+
+    /// Mirrors Go `User.IsAdmin()`: only `role == "admin"` passes RequireRole.
+    pub fn is_admin(&self) -> bool {
+        self.role == "admin"
     }
 }
 
@@ -36,7 +42,7 @@ pub async fn load_user(State(pool): State<db::Pool>, mut req: Request, next: Nex
                     let _ = db::blocking(&pool3, move |c| db::sessions::delete(c, &h)).await;
                 }
                 Some(u) => {
-                    req.extensions_mut().insert(User { id: u.id, email: u.email, name: u.name });
+                    req.extensions_mut().insert(User { id: u.id, email: u.email, name: u.name, role: u.role });
                 }
                 None => {}
             }

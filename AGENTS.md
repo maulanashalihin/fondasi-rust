@@ -14,19 +14,20 @@ Guidelines for AI coding agents working on this repository.
 
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
-src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG, LOG_LEVEL)
-src/db.rs          # open + migrate; blocking() helper; Pool type
-src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes, purge — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
-src/auth/          # argon2 hash/verify, session + reset tokens
+src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG, LOG_LEVEL, SLOW_QUERY_MS) + Problems()/format_problems() table on boot fail
+src/db.rs          # open + migrate + blocking() helper (slow-query warn past threshold); Pool type; REGISTERED list (drift-catch: every migrations/*.sql must be registered)
+src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes (LIKE + FTS5), jobs, purge — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
+src/jobs.rs        # async mail queue: enqueue_mail + send_mail (async w/ sync fallback) + run_once/poison-drop + Start poller
+src/auth/          # argon2 hash/verify, session + reset tokens (LOGIN_TTL 24h, REMEMBER_TTL 90d)
 src/cookies.rs     # cookie parsing helpers
 src/mail.rs        # drivers: log | smtp | resend | cloudflare
 src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in dev
 src/templates.rs   # Ctx + askama template structs (one per page/partial)
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true)
-src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
+src/handler/       # one file per domain: auth, todos, notes, admin (role-gated), errors (+ testsupport for tests)
 migrations/        # rusqlite_migration: 00001_name.sql, one table per file, one M::up entry per file in src/db.rs
 web/assets/       # input.css (+ future sources that need a build step)
-web/static/       # served files: app.css (built, committed), app.js + favicon.svg (plain sources, committed) + hashed copies + manifest.json (release-only, gitignored)
+web/static/       # served files: app.css (built, committed), app.js + theme.js (sync pre-paint toggle) + favicon.svg (plain sources, committed) + hashed copies + manifest.json (release-only, gitignored)
 web/templates/    # *.html: layout + pages + _list partials (askama, compiled)
 tools/new          # `fondasi-new` app scaffolder (install time only)
 tools/dev          # dev lifecycle manager (pure Rust, cross-platform)

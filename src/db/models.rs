@@ -5,4 +5,5 @@ pub struct UserRow {
     pub name: String,
     pub password_hash: String,
     pub verified: bool,
+    pub role: String,
 }

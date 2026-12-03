@@ -34,19 +34,25 @@ fn page(title: &'static str, desc: &'static str, ctx: &Ctx, body: String) -> axu
     let ctx = templates::Ctx {
         title,
         desc,
-        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone())),
+        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin())),
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone(),
     };
     Html(templates::page(&ctx, body)).into_response()
 }
 
-fn set_session(headers: &mut HeaderMap, raw: &str, cfg: &crate::config::Config, req_headers: &HeaderMap) {
+fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+fn set_session(headers: &mut HeaderMap, raw: &str, expires_at: i64, cfg: &crate::config::Config, req_headers: &HeaderMap) {
     // Secure only on prod + real TLS (direct or via the
     // X-Forwarded-Proto proxy header) — a Secure cookie over plain HTTP never comes back.
     let secure = cfg.env == "prod"
         && req_headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
-    let mut c = format!("{SESSION_COOKIE}={raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000");
+    // Cookie expiry follows DB expiry (remember-me extends both).
+    let max_age = (expires_at - now_secs()).max(0);
+    let mut c = format!("{SESSION_COOKIE}={raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}");
     if secure {
         c.push_str("; Secure");
     }
@@ -121,7 +127,7 @@ async fn register_post(
         if wrote.is_err() {
             return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("registration failed".to_string()));
         }
-        set_session(&mut headers, &raw, &s.cfg, &ctx.headers);
+        set_session(&mut headers, &raw, exp, &s.cfg, &ctx.headers);
         mw::flash::set_flash(&mut headers, "success", "Welcome, you are registered!");
         return redirect("/todos", headers);
     }
@@ -133,7 +139,7 @@ async fn register_post(
     }
     let link = format!("{}/verify?token={raw}", s.cfg.base_url);
     let html = format!("<p>Click the link below to verify your email (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
-    let _ = s.mail.send(&f.email, "Verify your fondasi account", &html, &link);
+    crate::jobs::send_mail(&s.pool, &s.mail, &f.email, "Verify your fondasi account", &html, &link).await;
     mw::flash::set_flash(&mut headers, "info", "Account created — check your email to verify it.");
     redirect("/login", headers)
 }
@@ -142,7 +148,7 @@ fn ctx_of(ctx: &Ctx, title: &'static str, desc: &'static str) -> templates::Ctx 
     templates::Ctx {
         title,
         desc,
-        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone())),
+        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin())),
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone(),
     }
@@ -164,6 +170,8 @@ struct LoginForm {
     email: String,
     #[serde(default)]
     password: String,
+    #[serde(default)]
+    remember: String,
 }
 
 async fn login_post(
@@ -190,13 +198,15 @@ async fn login_post(
         return fail(&ctx, "please verify your email first — check your inbox (dev: see server log)");
     }
     let (raw, hash_tok) = auth::token::new_token();
-    let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
+    // remember me: 90 days vs 24h session. Cookie expiry follows DB expiry.
+    let ttl = if f.remember == "1" { auth::token::REMEMBER_TTL_SECS } else { auth::token::LOGIN_TTL_SECS };
+    let exp = db::sessions::expiry_secs(ttl);
     let pool2 = s.pool.clone();
     let wrote = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, u.id, exp)).await;
     if wrote.is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("login failed".to_string()));
     }
-    set_session(&mut headers, &raw, &s.cfg, &ctx.headers);
+    set_session(&mut headers, &raw, exp, &s.cfg, &ctx.headers);
     redirect("/todos", headers)
 }
 
@@ -248,7 +258,7 @@ async fn forgot_post(
         }
         let link = format!("{}/reset?token={raw}", s.cfg.base_url);
         let html = format!("<p>Click the link below to reset your password (valid for 1 hour):</p><p><a href=\"{link}\">{link}</a></p>");
-        let _ = s.mail.send(&f.email, "Reset your fondasi password", &html, &link);
+        crate::jobs::send_mail(&s.pool, &s.mail, &f.email, "Reset your fondasi password", &html, &link).await;
     }
     let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
     (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "forgot", ""), b)))
@@ -393,8 +403,8 @@ async fn verify_resend_post(
                 return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("request failed".to_string()));
             }
             let link = format!("{}/verify?token={raw}", s.cfg.base_url);
-            let html = format!("<p>Click the link below to verify your fondasi account (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
-            let _ = s.mail.send(&f.email, "Verify your fondasi account", &html, &link);
+            let html = format!("<p>Click the link below to verify your email (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
+            crate::jobs::send_mail(&s.pool, &s.mail, &f.email, "Verify your fondasi account", &html, &link).await;
         }
     }
     let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
@@ -572,15 +582,16 @@ mod tests {
         let mut h = HeaderMap::new();
         let dev = Config { env: "dev".into(), ..Config::load() };
         let mut rh = HeaderMap::new();
-        set_session(&mut h, "raw", &dev, &rh);
+        let exp = now_secs() + 3600;
+        set_session(&mut h, "raw", exp, &dev, &rh);
         assert!(!h.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("Secure"));
         let prod = Config { env: "prod".into(), ..Config::load() };
         let mut h2 = HeaderMap::new();
-        set_session(&mut h2, "raw", &prod, &rh);
+        set_session(&mut h2, "raw", exp, &prod, &rh);
         assert!(!h2.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("Secure"));
         rh.insert("x-forwarded-proto", "https".parse().unwrap());
         let mut h3 = HeaderMap::new();
-        set_session(&mut h3, "raw", &prod, &rh);
+        set_session(&mut h3, "raw", exp, &prod, &rh);
         assert!(h3.get(header::SET_COOKIE).unwrap().to_str().unwrap().contains("Secure"));
     }
 

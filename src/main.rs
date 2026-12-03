@@ -4,6 +4,7 @@ mod config;
 mod cookies;
 mod db;
 mod handler;
+mod jobs;
 mod mail;
 mod middleware;
 mod templates;
@@ -35,6 +36,7 @@ async fn main() {
 
     let pool = db::open(&cfg.db_path);
     db::migrate(&pool);
+    db::set_slow_threshold(cfg.slow_query_ms);
     assets::load("./web/static");
     // Purge expired/used tokens on every boot (daily cron covers the rest).
     {
@@ -53,7 +55,10 @@ async fn main() {
         cfg: Arc::new(cfg.clone()),
         mail: mail::new_sender(&cfg).into(),
         static_dir: "./web/static".to_string(),
+        started_at: std::time::Instant::now(),
     };
+    // Async mail queue (drains jobs.mail in the background, 1s poll).
+    tokio::spawn(jobs::start(pool.clone(), state.mail.clone()));
     let app = handler::router(state)
         .layer(crate::middleware::recover::layer())
         .layer(axmw::from_fn(crate::middleware::requestid::request_id))
