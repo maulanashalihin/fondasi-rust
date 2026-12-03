@@ -6,9 +6,28 @@ use crate::middleware::flash::Flash;
 pub struct Ctx {
     pub title: &'static str,
     pub desc: &'static str,
-    pub user: Option<String>,
+    pub user: Option<DisplayUser>,
     pub csrf: String,
     pub flash: Option<Flash>,
+}
+
+/// Display identity for the shell: full name (or email fallback) plus a
+/// one-letter avatar initial derived from it.
+#[derive(Clone)]
+pub struct DisplayUser {
+    pub full: String,
+    pub initial: String,
+}
+
+impl DisplayUser {
+    pub fn new(full: String) -> Self {
+        let initial = full
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "?".to_string());
+        Self { full, initial }
+    }
 }
 
 #[derive(Template)]
@@ -16,7 +35,7 @@ pub struct Ctx {
 struct Layout {
     title: &'static str,
     desc: &'static str,
-    user: Option<String>,
+    user: Option<DisplayUser>,
     csrf: String,
     flash: Option<FlashMsg>,
     body: String,
@@ -61,7 +80,7 @@ macro_rules! frag {
     };
 }
 
-frag!(HomeT, "home.html" { user: Option<String>, csrf: String });
+frag!(HomeT, "home.html" { user: Option<DisplayUser>, csrf: String });
 frag!(RegisterT, "register.html" { err: String, csrf: String });
 frag!(LoginT, "login.html" { err: String, csrf: String });
 frag!(ForgotT, "forgot.html" { sent: bool, csrf: String });
@@ -142,7 +161,7 @@ mod tests {
         Ctx {
             title: "t",
             desc: "d",
-            user: Some("a@b.c".into()),
+            user: Some(DisplayUser::new("a@b.c".into())),
             csrf: "tok123".into(),
             flash: Some(Flash { kind: "success".into(), msg: "done!".into() }),
         }

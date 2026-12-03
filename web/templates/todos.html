@@ -1,14 +1,14 @@
-<h1 class="text-xl font-bold">todos</h1>
+<h1 class="text-2xl font-bold tracking-tight">todos</h1>
 <form hx-post="/todos" hx-target="#list" hx-swap="innerHTML" hx-on::after-request="this.reset()" class="mt-4 flex gap-2">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"/>
-<input class="border p-2 flex-1 min-w-0 text-base min-h-[44px]" name="title" placeholder="new task..." required/>
-<button class="bg-black text-white px-4 min-h-[44px] shrink-0">add</button>
+<input class="rounded-lg border border-gray-300 p-2 flex-1 min-w-0 text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20" name="title" placeholder="new task..." required/>
+<button class="rounded-lg bg-black text-white px-4 min-h-[44px] shrink-0">add</button>
 </form>
 <div id="list" class="mt-4">
-{% if is_empty %}<p class="border border-dashed p-4 text-center text-gray-500">No tasks yet. Add one above.</p>{% else %}{{ list|safe }}{% endif %}
+{% if is_empty %}<p class="rounded-lg border border-dashed p-4 text-center text-gray-500">No tasks yet. Add one above.</p>{% else %}{{ list|safe }}{% endif %}
 </div>
 {% if total_pages > 1 %}<nav class="mt-4 flex gap-2 items-center">
-{% if page > 1 %}<a class="border px-3 py-2 bg-white" href="/todos?page={{ page - 1 }}">‹ prev</a>{% endif %}
+{% if page > 1 %}<a class="rounded-lg border border-gray-300 bg-white px-3 min-h-[44px] inline-flex items-center" href="/todos?page={{ page - 1 }}">‹ prev</a>{% endif %}
 <span class="text-sm text-gray-600">page {{ page }} / {{ total_pages }}</span>
-{% if page < total_pages %}<a class="border px-3 py-2 bg-white" href="/todos?page={{ page + 1 }}">next ›</a>{% endif %}
+{% if page < total_pages %}<a class="rounded-lg border border-gray-300 bg-white px-3 min-h-[44px] inline-flex items-center" href="/todos?page={{ page + 1 }}">next ›</a>{% endif %}
 </nav>{% endif %}

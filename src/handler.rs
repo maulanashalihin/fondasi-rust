@@ -59,8 +59,8 @@ fn new_log_sender() -> Arc<dyn mail::Sender> {
     Arc::new(L)
 }
 
-pub fn user_email(req: &Request) -> Option<String> {
-    mw::session::current(req).map(|u| u.display())
+pub fn display_user(req: &Request) -> Option<crate::templates::DisplayUser> {
+    mw::session::current(req).map(|u| crate::templates::DisplayUser::new(u.display()))
 }
 
 /// Ctx: per-request summary for handlers (no body — safe to combine with Form).
@@ -199,7 +199,7 @@ async fn home(req: Request) -> impl IntoResponse {
     let ctx = templates::Ctx {
         title: "home",
         desc: "Rust starter: axum, SQLite, askama.",
-        user: user_email(&req),
+        user: display_user(&req),
         csrf: mw::csrf::current(&req),
         flash: mw::flash::current(&req),
     };
@@ -231,7 +231,7 @@ mod tests {
     async fn home_logged_in() {
         let mut t = testsupport::T::login("home@t.id").await;
         let (s, b) = t.get("/").await;
-        assert!(s == StatusCode::OK && b.contains("Logged in as home@t.id"), "{b}");
+        assert!(s == StatusCode::OK && b.contains("Logged in as") && b.contains("home@t.id"), "{b}");
     }
 
     #[tokio::test]

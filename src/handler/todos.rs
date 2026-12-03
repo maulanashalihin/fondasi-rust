@@ -48,7 +48,7 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
     let list = templates::s(templates::TodoListT { csrf: ctx.csrf.clone(), items: items_of(rows) });
     let body = templates::s(templates::TodosT { csrf: ctx.csrf.clone(), list, is_empty, page, total_pages: total_pages(total) });
     Html(templates::page(&templates::Ctx {
-        title: "todos", desc: "Your todo list.", user: ctx.user.clone().map(|u| u.display()),
+        title: "todos", desc: "Your todo list.", user: ctx.user.clone().map(|u| crate::templates::DisplayUser::new(u.display())),
         csrf: ctx.csrf.clone(), flash: ctx.flash,
     }, body))
 }

@@ -80,7 +80,7 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
 
 fn render_page(ctx: &Ctx, body: String) -> String {
     templates::page(&templates::Ctx {
-        title: "notes", desc: "Your searchable notes.", user: ctx.user.clone().map(|u| u.display()),
+        title: "notes", desc: "Your searchable notes.", user: ctx.user.clone().map(|u| crate::templates::DisplayUser::new(u.display())),
         csrf: ctx.csrf.clone(), flash: ctx.flash.clone(),
     }, body)
 }

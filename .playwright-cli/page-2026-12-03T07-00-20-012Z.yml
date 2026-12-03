@@ -1,0 +1,18 @@
+- generic [active] [ref=f1e1]:
+  - banner [ref=f1e2]:
+    - navigation [ref=f1e3]:
+      - link "fondasi" [ref=f1e4] [cursor=pointer]:
+        - /url: /
+      - link "todos" [ref=f1e5] [cursor=pointer]:
+        - /url: /todos
+      - link "notes" [ref=f1e6] [cursor=pointer]:
+        - /url: /notes
+      - generic [ref=f1e7]:
+        - generic [aria-hidden] [ref=f1e8]: "N"
+        - button "logout" [ref=f1e10] [cursor=pointer]
+  - main [ref=f1e11]:
+    - heading "todos" [level=1] [ref=f1e12]
+    - generic [ref=f1e13]:
+      - textbox "new task..." [ref=f1e14]
+      - button "add" [ref=f1e15] [cursor=pointer]
+    - paragraph [ref=f1e17]: No tasks yet. Add one above.
