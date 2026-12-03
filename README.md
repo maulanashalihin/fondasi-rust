@@ -68,7 +68,8 @@ cd my-app && just dev   # → http://localhost:8081
 
 Tracks latest `main` (reproducible pin available: add `--tag vX.Y.Z`).
 `main` stays shippable: every push runs the full suite plus a scaffold
-smoke test in CI, so installing from HEAD is safe.
+smoke test in CI, so installing from HEAD is safe. Already installed once?
+Refresh it with `cargo install --force --git https://github.com/maulanashalihin/fondasi-rust fondasi-new`.
 
 **Option B — GitHub template:** click **Use this template**, clone your
 copy, then:
