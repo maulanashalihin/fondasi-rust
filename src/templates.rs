@@ -17,16 +17,17 @@ pub struct Ctx {
 pub struct DisplayUser {
     pub full: String,
     pub initial: String,
+    pub email: String,
 }
 
 impl DisplayUser {
-    pub fn new(full: String) -> Self {
+    pub fn new(full: String, email: String) -> Self {
         let initial = full
             .chars()
             .find(|c| c.is_alphanumeric())
             .map(|c| c.to_uppercase().to_string())
             .unwrap_or_else(|| "?".to_string());
-        Self { full, initial }
+        Self { full, initial, email }
     }
 }
 
@@ -80,7 +81,7 @@ macro_rules! frag {
     };
 }
 
-frag!(HomeT, "home.html" { user: Option<DisplayUser>, csrf: String });
+frag!(HomeT, "home.html" { user: Option<DisplayUser> });
 frag!(RegisterT, "register.html" { err: String, csrf: String });
 frag!(LoginT, "login.html" { err: String, csrf: String });
 frag!(ForgotT, "forgot.html" { sent: bool, csrf: String });
@@ -161,7 +162,7 @@ mod tests {
         Ctx {
             title: "t",
             desc: "d",
-            user: Some(DisplayUser::new("a@b.c".into())),
+            user: Some(DisplayUser::new("Ada Lovelace".into(), "a@b.c".into())),
             csrf: "tok123".into(),
             flash: Some(Flash { kind: "success".into(), msg: "done!".into() }),
         }

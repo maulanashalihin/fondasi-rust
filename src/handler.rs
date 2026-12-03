@@ -60,7 +60,7 @@ fn new_log_sender() -> Arc<dyn mail::Sender> {
 }
 
 pub fn display_user(req: &Request) -> Option<crate::templates::DisplayUser> {
-    mw::session::current(req).map(|u| crate::templates::DisplayUser::new(u.display()))
+    mw::session::current(req).map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone()))
 }
 
 /// Ctx: per-request summary for handlers (no body — safe to combine with Form).
@@ -203,7 +203,7 @@ async fn home(req: Request) -> impl IntoResponse {
         csrf: mw::csrf::current(&req),
         flash: mw::flash::current(&req),
     };
-    let body = templates::HomeT { user: ctx.user.clone(), csrf: ctx.csrf.clone() }.to_string();
+    let body = templates::HomeT { user: ctx.user.clone() }.to_string();
     Html(templates::page(&ctx, body))
 }
 

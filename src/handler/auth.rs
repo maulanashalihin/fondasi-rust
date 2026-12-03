@@ -34,7 +34,7 @@ fn page(title: &'static str, desc: &'static str, ctx: &Ctx, body: String) -> axu
     let ctx = templates::Ctx {
         title,
         desc,
-        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display())),
+        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone())),
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone(),
     };
@@ -142,7 +142,7 @@ fn ctx_of(ctx: &Ctx, title: &'static str, desc: &'static str) -> templates::Ctx 
     templates::Ctx {
         title,
         desc,
-        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display())),
+        user: ctx.user.as_ref().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone())),
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone(),
     }
