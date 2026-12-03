@@ -38,6 +38,15 @@ http-body-util = "0.1"
 [build-dependencies]
 sha2 = "0.10"
 
+# Dev-only: argon2id is intentionally CPU-heavy, and an unoptimized debug
+# build makes every login/register take ~1.2s. Optimizing just the two hot
+# crypto crates keeps rebuilds fast while login stays ~50ms. Params and
+# hashes are untouched (old hashes still verify).
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
 [workspace]
 members = ["tools/new", "tools/dev", "tools/backup"]
 default-members = ["."]

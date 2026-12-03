@@ -686,6 +686,14 @@ fn cmd_stop(root: &Path) -> i32 {
     }
     force_kill(l.pid);
     std::thread::sleep(Duration::from_millis(300));
+    // The lock holds the *watcher* pid (cargo-watch). Its server child can
+    // survive as an orphan and keep the port bound — then the lock is gone
+    // while the port stays busy and the next background start refuses.
+    // Reap the port owner so stop really frees the port.
+    if port_busy(&l.port) {
+        kill_port_owner(&l.port);
+        std::thread::sleep(Duration::from_millis(300));
+    }
     let _ = fs::remove_file(lock_path(root));
     if port_busy(&l.port) {
         println!("Agent STOPPED, but the port is still used by someone else (manual server?).");
@@ -729,6 +737,61 @@ fn force_kill(pid: u32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// PIDs currently listening on `port`. Unix: `lsof -ti`. Windows:
+/// parse `netstat -ano` LISTENING lines. Never includes our own pid.
+fn port_owner_pids(port: &str) -> Vec<u32> {
+    let me = std::process::id();
+    #[cfg(not(windows))]
+    {
+        // -sTCP:LISTEN is critical: without it lsof also returns browser
+        // client sockets on this port, and we would kill the user's browser.
+        let Ok(out) = Command::new("lsof")
+            .args(["-ti", &format!(":{port}"), "-sTCP:LISTEN"])
+            .output()
+        else {
+            return vec![];
+        };
+        String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .filter_map(|s| s.parse::<u32>().ok())
+            .filter(|pid| *pid != me)
+            .collect()
+    }
+    #[cfg(windows)]
+    {
+        let Ok(out) = Command::new("cmd")
+            .args(["/C", &format!("netstat -ano | findstr :{port}")])
+            .output()
+        else {
+            return vec![];
+        };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                // TCP 0.0.0.0:8081 ... LISTENING 1234
+                if parts.len() >= 4
+                    && parts[0] == "TCP"
+                    && parts[1].ends_with(&format!(":{port}"))
+                    && parts[parts.len() - 2] == "LISTENING"
+                {
+                    parts[parts.len() - 1].parse::<u32>().ok()
+                } else {
+                    None
+                }
+            })
+            .filter(|pid| *pid != me)
+            .collect()
+    }
+}
+
+/// SIGKILL whoever still listens on `port` (orphaned server child).
+fn kill_port_owner(port: &str) {
+    for pid in port_owner_pids(port) {
+        force_kill(pid);
+    }
 }
 
 fn cmd_logs(root: &Path) -> i32 {

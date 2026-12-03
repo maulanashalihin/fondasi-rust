@@ -1,10 +1,10 @@
-<h1 class="text-2xl font-bold tracking-tight">admin</h1>
+<h1 class="text-2xl font-bold tracking-tight dark:text-white">admin</h1>
 <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">users: {{ total_users }} · queue depth: {{ queue_depth }}</p>
 <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">Promote the first admin via SQL: <code>UPDATE users SET role='admin' WHERE email='you@example.com';</code> then re-login.</p>
 <ul class="mt-4 flex flex-col gap-2">
 {% for x in users %}<li class="flex items-center gap-2 rounded-lg border border-gray-200 bg-white p-2 text-sm shadow-sm dark:border-gray-700 dark:bg-gray-900">
 <span class="flex-1 truncate">{{ x.email }}</span>
 <span class="rounded-full border border-gray-200 px-2 py-0.5 text-xs dark:border-gray-700">{{ x.role }}</span>
-{% if x.verified %}<span class="text-xs text-green-700 dark:text-green-400">verified</span>{% else %}<span class="text-xs text-gray-500">unverified</span>{% endif %}
+{% if x.verified %}<span class="text-xs text-green-700 dark:text-green-400">verified</span>{% else %}<span class="text-xs text-gray-500 dark:text-gray-400">unverified</span>{% endif %}
 </li>{% endfor %}
 </ul>
