@@ -27,6 +27,8 @@ HTMX/Alpine, rusqlite_migration migrations.
   the agent does the rest.
 - **Want to code / evaluate?** Read [why fondasi?](#why-fondasi) (2 min),
   then [quickstart](#quickstart) to run it locally.
+- **Coming from fondasi Go?** Jump to
+  [Go vs Rust](#go-vs-rust-which-to-pick) — same flows, different tradeoffs.
 - **Ready to ship?** Jump to [deploy](#deploy).
 
 ## why fondasi?
@@ -192,20 +194,72 @@ Everything below works out of the box and is covered by tests:
 
 ## stack
 
-- axum 0.8 router + tokio runtime
-- rusqlite (bundled, no system libs) + r2d2 pool + rusqlite_migration (embedded, no codegen)
-- askama templates (compiled, type-checked) + HTMX/Alpine.js
-- argon2 (RustCrypto, PHC `$argon2id$v=19$m=65536,t=3,p=1`)
-- Double-submit-cookie CSRF (prod only) + DB sessions (`fondasi_session`, HttpOnly SameSite, Secure iff prod + TLS/proxy)
-- lettre (SMTP) + reqwest (Resend/Cloudflare APIs)
-- tracing + JSON subscriber in prod
+Same fondasi DX and auth flows as the Go version, rebuilt on Rust:
+
+| fondasi Go | fondasi-rust |
+|---|---|
+| chi | axum 0.8 |
+| modernc/sqlite + sqlc + goose | rusqlite (bundled) + r2d2 pool + rusqlite_migration (embedded) |
+| templ | askama (compiled, type-checked) |
+| argon2id | argon2 (RustCrypto, same PHC `$argon2id$v=19$m=65536,t=3,p=1`) |
+| nosurf CSRF | Double-Submit-Cookie middleware (prod only) |
+| session cookie | same `fondasi_session` semantics (HttpOnly, SameSite, Secure iff prod + TLS/proxy) |
+| mail log/smtp/resend/cloudflare | lettre (SMTP) + reqwest (APIs) |
+| slog JSON | tracing + JSON subscriber in prod |
 
 DB layer follows the [dulak](https://github.com/maulanashalihin/dulak) pattern
 (typed functions over raw SQL, one file per domain) — no SQL codegen.
 
+## Go vs Rust: which to pick?
+
+Same features, same `.env` names. Verdict from the full-app numbers
+below: Rust serves the real app faster and ships a smaller release
+binary; Go builds much faster and iterates quicker.
+
+### Full-app benchmark (Dec 2026)
+
+Same apps, same machine (Apple M4, 10 cores, localhost), release binaries,
+`wrk -t4 -c100 -d10s`, `APP_ENV=dev` (no CSRF), fresh file DB,
+100 seeded todos for the DB tests (authed via cookie). Re-benched after
+middleware scoping (Dec 2026); trivial-endpoint numbers move ±15% run to
+run on a laptop — read deltas, not absolutes:
+
+| endpoint | Go (`fondasi`) | Rust (`fondasi-rust`) |
+|---|---|---|
+| `GET /healthz` (2B + DB ping) | 111k rps | 93k rps |
+| `GET /.well-known/security.txt` | 112k rps | 118k rps |
+| `POST /logout` (form + redirect, rate-limit dominated) | 104k rps | 85k rps |
+| `GET /` (SSR home) | 104k rps | 106k rps |
+| `GET /static/favicon.svg` | 84k rps | 77k rps |
+| `GET /todos` (2× SELECT + SSR) | 47k rps | 59k rps |
+| `POST /todos` (INSERT, successful/s, count-verified) | ~10k/s | ~28k/s |
+
+| build | Go | Rust |
+|---|---|---|
+| cold build | 5.5s | 32.4s (release) / 15.7s (debug) |
+| incremental rebuild | 0.15s | 5.4s (release) / 1.6s (debug) |
+| binary | 16MB | 9.8MB (release) / 29MB (debug) |
+
+Takeaways: trivial endpoints tie within run variance (both saturate,
+neither taxes the framework); the DB-backed page favors Rust (+26% todos
+list) and concurrent writes favor Rust ~2.8× in count-verified inserts/s.
+Scoping flash/session/CSRF/CSP off the machine endpoints (same-day, same
+protocol) lifted `/healthz` 90k→93k and `security.txt` 103k→118k — the
+remaining gap to a bare route is header bytes and the always-on
+observability layers (request-id, access log, recover), not the DB pool.
+Flipping the new `ACCESS_LOG=false` knob confirms it (94k→137k, matching
+the fully-bare 135k ablation).
+An earlier run also
+caught Go silently dropping ~95% of concurrent writes (SQLite pragmas landed on
+random pool connections only) — fixed via `_pragma` in the DSN, alongside a
+static-path traversal guard and write-error propagation in both apps.
+
+Older micro-benchmarks ([best-framework](https://github.com/maulanashalihin/best-framework))
+point the same way: trivial endpoints tie, SSR render favors askama ~2.5x.
+
 ## configuration
 
-`.env` reference:
+Same names as fondasi Go (`.env` files are interchangeable):
 
 | var | default | notes |
 |---|---|---|
@@ -215,8 +269,8 @@ DB layer follows the [dulak](https://github.com/maulanashalihin/dulak) pattern
 | `APP_ENV` | `dev` | `prod` enables CSRF + Secure cookies |
 | `EMAIL_DRIVER` | `log` | `log` \| `smtp` \| `resend` \| `cloudflare` |
 | `REQUIRE_EMAIL_VERIFICATION` | `true` | `false` = register logs straight in |
-| `ACCESS_LOG` | `true` | `true` \| `false` \| `errors` = per-request access log (`errors` = only 4xx/5xx; quiet prod behind a proxy) |
-| `LOG_LEVEL` | `info` | tracing verbosity (`error\|warn\|info\|debug\|trace`, EnvFilter directives allowed). `RUST_LOG`, when set, overrides it |
+| `ACCESS_LOG` | `true` | `true` \| `false` \| `errors` = per-request access log (`errors` = only 4xx/5xx; quiet prod behind a proxy). Old boolean files keep working; Go port reads it as on/off |
+| `LOG_LEVEL` | `info` | tracing verbosity (`error\|warn\|info\|debug\|trace`, EnvFilter directives allowed). `RUST_LOG`, when set, overrides it — same contract the Go port will adopt |
 | `TRUST_PROXY` | `false` | `true` = trust `CF-Connecting-IP` / `X-Forwarded-For` for rate limit (set when behind Cloudflare/Caddy; firewall origin to those proxies so headers can't be spoofed direct) |
 | `FROM_EMAIL` | `noreply@example.com` | sender address |
 | `SMTP_URL` | — | `smtp://user:pass@host:587` |
