@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn ops() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "n@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "n@t.id", "", "h").unwrap();
         let id = super::create(&c, uid, "groceries", "buy coffee").unwrap();
         super::create(&c, uid, "meeting", "roadmap").unwrap();
         assert_eq!(super::count(&c, uid).unwrap(), 2);
@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn search_is_case_insensitive_and_literal() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "s@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "s@t.id", "", "h").unwrap();
         super::create(&c, uid, "Buy Groceries", "100% organic_milk").unwrap();
         // case-insensitive: lowercase query finds mixed-case title
         assert_eq!(super::search_page(&c, uid, "groceries", 10, 0).unwrap().len(), 1);

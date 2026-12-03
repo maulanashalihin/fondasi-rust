@@ -60,7 +60,7 @@ fn new_log_sender() -> Arc<dyn mail::Sender> {
 }
 
 pub fn user_email(req: &Request) -> Option<String> {
-    mw::session::current(req).map(|u| u.email)
+    mw::session::current(req).map(|u| u.display())
 }
 
 /// Ctx: per-request summary for handlers (no body — safe to combine with Form).

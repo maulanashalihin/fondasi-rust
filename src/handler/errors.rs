@@ -17,7 +17,7 @@ async fn not_found(req: axum::extract::Request) -> impl IntoResponse {
     (
         axum::http::StatusCode::NOT_FOUND,
         Html(templates::page(&templates::Ctx {
-            title: "404", desc: "Not found.", user: ctx.user.map(|u| u.email),
+            title: "404", desc: "Not found.", user: ctx.user.map(|u| u.display()),
             csrf: ctx.csrf, flash: ctx.flash,
         }, body)),
     )

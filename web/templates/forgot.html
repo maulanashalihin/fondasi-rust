@@ -2,6 +2,6 @@
 {% if sent %}<p class="mt-2 border border-green-300 bg-green-50 text-green-800 p-3">If that email exists, a reset link is on its way.</p>{% endif %}
 <form method="POST" action="/forgot" class="mt-4 flex flex-col gap-2 max-w-sm">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"/>
-<label class="text-sm">email<input class="border p-2 w-full" name="email" type="email" required/></label>
-<button class="bg-black text-white p-2">send reset link</button>
+<label class="text-sm">email<input class="border p-2 w-full text-base" name="email" type="email" required/></label>
+<button class="bg-black text-white p-2 min-h-[44px]">send reset link</button>
 </form>

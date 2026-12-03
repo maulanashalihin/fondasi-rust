@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub struct SessionUser {
     pub id: i64,
     pub email: String,
+    pub name: String,
     pub expires_at: i64,
 }
 
@@ -27,13 +28,14 @@ pub fn create(conn: &Connection, token_hash: &str, user_id: i64, expires_at: i64
 
 pub fn user_by_token(conn: &Connection, token_hash: &str) -> rusqlite::Result<Option<SessionUser>> {
     conn.query_row(
-        "SELECT u.id, u.email, s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
+        "SELECT u.id, u.email, u.name, s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
         params![token_hash],
         |r| {
             Ok(SessionUser {
                 id: r.get(0)?,
                 email: r.get(1)?,
-                expires_at: r.get(2)?,
+                name: r.get(2)?,
+                expires_at: r.get(3)?,
             })
         },
     )
@@ -61,7 +63,7 @@ mod tests {
     #[test]
     fn lifecycle() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "s@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "s@t.id", "", "h").unwrap();
         super::create(&c, "tok", uid, super::expiry_secs(3600)).unwrap();
         let u = super::user_by_token(&c, "tok").unwrap().unwrap();
         assert_eq!(u.email, "s@t.id");
@@ -80,7 +82,7 @@ mod tests {
     #[test]
     fn create_duplicate_token_errors() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "d@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "d@t.id", "", "h").unwrap();
         super::create(&c, "dup", uid, super::expiry_secs(3600)).unwrap();
         assert!(super::create(&c, "dup", uid, super::expiry_secs(3600)).is_err());
     }

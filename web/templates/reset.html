@@ -3,6 +3,6 @@
 <form method="POST" action="/reset" class="mt-4 flex flex-col gap-2 max-w-sm">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"/>
 <input type="hidden" name="token" value="{{ token }}"/>
-<label class="text-sm">new password (min 8)<input class="border p-2 w-full" name="password" type="password" required/></label>
-<button class="bg-black text-white p-2">update password</button>
+<label class="text-sm">new password (min 8)<input class="border p-2 w-full text-base" name="password" type="password" required/></label>
+<button class="bg-black text-white p-2 min-h-[44px]">update password</button>
 </form>

@@ -25,7 +25,7 @@ mod tests {
     #[test]
     fn purges() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "p@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "p@t.id", "", "h").unwrap();
         crate::db::sessions::create(&c, "live", uid, crate::db::sessions::expiry_secs(3600)).unwrap();
         crate::db::sessions::create(&c, "old", uid, crate::db::sessions::expiry_secs(-10)).unwrap();
         crate::db::resets::create_reset(&c, "r-old", uid).unwrap();

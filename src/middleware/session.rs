@@ -7,6 +7,14 @@ pub struct User {
     #[allow(dead_code)]
     pub id: i64,
     pub email: String,
+    pub name: String,
+}
+
+impl User {
+    /// Display name: the user's name, or the email when unnamed.
+    pub fn display(&self) -> String {
+        if self.name.is_empty() { self.email.clone() } else { self.name.clone() }
+    }
 }
 
 /// Mirrors fondasi middleware.LoadUser: cookie -> user in extensions.
@@ -28,7 +36,7 @@ pub async fn load_user(State(pool): State<db::Pool>, mut req: Request, next: Nex
                     let _ = db::blocking(&pool3, move |c| db::sessions::delete(c, &h)).await;
                 }
                 Some(u) => {
-                    req.extensions_mut().insert(User { id: u.id, email: u.email });
+                    req.extensions_mut().insert(User { id: u.id, email: u.email, name: u.name });
                 }
                 None => {}
             }
@@ -71,7 +79,7 @@ mod tests {
     #[tokio::test]
     async fn login_and_expired() {
         let (pool, conn) = test_pool();
-        let uid = db::users::create(&conn, "lu@t.id", "h").unwrap();
+        let uid = db::users::create(&conn, "lu@t.id", "", "h").unwrap();
         drop(conn);
         let (raw, hash) = crate::auth::token::new_token();
         let p2 = pool.clone();

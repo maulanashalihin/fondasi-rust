@@ -34,7 +34,7 @@ fn page(title: &'static str, desc: &'static str, ctx: &Ctx, body: String) -> axu
     let ctx = templates::Ctx {
         title,
         desc,
-        user: ctx.user.as_ref().map(|u| u.email.clone()),
+        user: ctx.user.as_ref().map(|u| u.display()),
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone(),
     };
@@ -81,6 +81,8 @@ struct RegisterForm {
     #[serde(default)]
     email: String,
     #[serde(default)]
+    name: String,
+    #[serde(default)]
     password: String,
 }
 
@@ -100,8 +102,10 @@ async fn register_post(
     };
     let pool = s.pool.clone();
     let email = f.email.clone();
+    let mut name = f.name.trim().to_string();
+    name.truncate(60);
     let created: Result<i64, String> =
-        db::blocking(&pool, move |c| db::users::create(c, &email, &hash).map_err(|e| e.to_string())).await;
+        db::blocking(&pool, move |c| db::users::create(c, &email, &name, &hash).map_err(|e| e.to_string())).await;
     let uid = match created {
         Ok(id) => id,
         Err(_) => {
@@ -138,7 +142,7 @@ fn ctx_of(ctx: &Ctx, title: &'static str, desc: &'static str) -> templates::Ctx 
     templates::Ctx {
         title,
         desc,
-        user: ctx.user.as_ref().map(|u| u.email.clone()),
+        user: ctx.user.as_ref().map(|u| u.display()),
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone(),
     }
@@ -610,6 +614,36 @@ mod tests {
         let (s, _, b) =
             req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=dup%40t.id&password=password123")).await;
         assert!(s == StatusCode::OK && b.contains("already taken"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn display_name_shown_or_email_fallback() {
+        let (app, state, _tmp) = test_app(true);
+        // with name: nav shows the name
+        let mut jar = Jar(HashMap::new());
+        let form = "email=named%40t.id&password=password123&name=Ada+Lovelace";
+        let (s, _, _) = req(&app, "POST", "/register", &mut jar, Some(form)).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (raw, hash) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email=?", ["named@t.id"], |r| r.get(0))?;
+            crate::db::resets::create_verification(c, &hash, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let (s, _, _) = req(&app, "GET", &format!("/verify?token={raw}"), &mut jar, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, _, _) = req(&app, "POST", "/login", &mut jar, Some("email=named%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, _, b) = req(&app, "GET", "/", &mut jar, None).await;
+        assert!(s == StatusCode::OK && b.contains("Ada Lovelace"), "{b}");
+        // without name: nav falls back to email
+        let mut jar2 = Jar(HashMap::new());
+        register_verify_login(&app, &state, &mut jar2, "plain%40t.id", "plain").await;
+        let (s, _, b) = req(&app, "GET", "/", &mut jar2, None).await;
+        assert!(s == StatusCode::OK && b.contains("plain@t.id"), "{b}");
     }
 
     #[tokio::test]

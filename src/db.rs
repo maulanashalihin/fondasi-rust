@@ -44,7 +44,10 @@ pub fn open(path: &str) -> Pool {
 /// Ordered schema migrations. Files stay `V{n}__{name}.sql`; each new
 /// migration appends one `M::up(include_str!(...))` entry here.
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
-    Migrations::new(vec![M::up(include_str!("../migrations/V1__init.sql"))])
+    Migrations::new(vec![
+        M::up(include_str!("../migrations/V1__init.sql")),
+        M::up(include_str!("../migrations/V2__user_name.sql")),
+    ])
 });
 
 /// Run embedded migrations (rusqlite_migration tracks progress in

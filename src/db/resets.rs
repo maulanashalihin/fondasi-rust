@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn reset_flow() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "r@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "r@t.id", "", "h").unwrap();
         super::create_reset(&c, "rh", uid).unwrap();
         let uid2 = super::valid(super::get_reset(&c, "rh").unwrap());
         assert_eq!(uid2, Some(uid));
@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn verification_flow() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "v@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "v@t.id", "", "h").unwrap();
         super::create_verification(&c, "vh", uid).unwrap();
         assert_eq!(super::valid(super::get_verification(&c, "vh").unwrap()), Some(uid));
         super::mark_verification_used(&c, "vh").unwrap();
@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn expired_token_is_invalid() {
         let (_pool, c) = test_pool();
-        let uid = crate::db::users::create(&c, "e@t.id", "h").unwrap();
+        let uid = crate::db::users::create(&c, "e@t.id", "", "h").unwrap();
         super::create_reset(&c, "exp", uid).unwrap();
         c.execute(
             "UPDATE password_resets SET expires_at=strftime('%s','now')-10 WHERE token_hash='exp'",
