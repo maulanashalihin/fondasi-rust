@@ -131,23 +131,20 @@ Rules:
   A dark floating card in a light airy shell is a violation, not a feature —
   adapt the pattern to the shell, never the other way around.
 
-### How to think about design ( eye first, code second )
+### Cara menilai desain (rasa dulu, kode belakangan)
 
-Correctness thinking (tests green, faithful to spec) does NOT transfer to
-visual work. For anything the user sees, apply this order:
+Benar secara kode tidak berarti bagus dilihat. Untuk semua yang tampil di
+layar, urutannya dibalik:
 
-1. **Eye first.** The first question is never "is the markup right?" but
-   "what is the 2-second first impression?" If it reads dated, that is a
-   bug with the same severity as a failing test.
-2. **Reference the present, not the repo.** For every pattern (toast,
-   error, empty state, pagination) ask how best-in-class products solve it
-   *today* — never "how did Go do it back then?"
-3. **Subtract before adding.** The best fix is usually removing chrome
-   (boxes, dismiss buttons nobody needs, extra borders) — not decorating.
-   Modern mostly means what you dared to delete.
-4. **The browser is the court.** Light + dark + 360px, in a real browser,
-   before calling any visual work done. Markup diffs and single screenshots
-   don't count.
+1. **Lihat 2 detik, rasakan.** Kalau kesan pertamanya jadul atau aneh, itu
+   bug — sama parahnya dengan test merah. Jangan bela diri pakai alasan
+   "tapi markup-nya benar".
+2. **Contohnya masa kini, bukan repo sendiri.** Untuk tiap pola (toast,
+   error, empty state) tiru produk terbaik hari ini — bukan "Go dulu gimana".
+3. **Buang dulu, baru tambah.** Kalau jelek, yang dilepas pertama adalah
+   hiasan (box, tombol ×, border) — bukan ditambah. Modern = berani menghapus.
+4. **Browser yang menentukan.** Cek light + dark + HP sungguhan. Diff kode
+   dan satu screenshot tidak dihitung.
 
 ## UX bar (must feel like a React app)
 
