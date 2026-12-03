@@ -14,7 +14,7 @@ Guidelines for AI coding agents working on this repository.
 
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
-src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*)
+src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG)
 src/db.rs          # open + migrate; blocking() helper; Pool type
 src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes, purge — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
 src/auth/          # argon2 hash/verify, session + reset tokens
@@ -22,7 +22,7 @@ src/cookies.rs     # cookie parsing helpers
 src/mail.rs        # drivers: log | smtp | resend | cloudflare
 src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in dev
 src/templates.rs   # Ctx + askama template structs (one per page/partial)
-src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
+src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true)
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
 migrations/        # rusqlite_migration: V{n}__{name}.sql, one M::up entry per file in src/db.rs
 templates/         # *.html: layout + pages + _list partials (askama, compiled)
@@ -56,7 +56,7 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - Email verification on by default (`REQUIRE_EMAIL_VERIFICATION=false` = auto-login). 24-hour single-use token; login is blocked until verified.
 - Forgot always succeeds (anti-enumeration); SHA256 reset token, 1h expiry, single-use; password change = delete all sessions.
 - CSRF active ONLY in prod (`enforce` flag); test prod via app env=prod + expect 400.
-- Rate limit: 20 req/min per IP on auth routes (anti login brute-force).
+- Rate limit: 20 req/min per IP on auth routes (anti login brute-force). Behind Cloudflare/Caddy set `TRUST_PROXY=true` so the real client IP (`CF-Connecting-IP`) is used — otherwise all users share the proxy's bucket. Never trust proxy headers on direct hits (spoofable).
 
 ## Forms, CSRF, flash (required for every new page)
 

@@ -348,4 +348,6 @@ so routine updates need no editing — just paste. No manual SSH or
 - [ ] `BASE_URL` is your `https://` domain (also required at boot)
 - [ ] Daily backup cron active (set up by the deploy prompt)
 - [ ] HTTPS in front (Cloudflare or Caddy) — required for Secure cookies + CSRF
+- [ ] `TRUST_PROXY=true` when behind that proxy (else all users share one
+      rate-limit bucket) — and the origin port reachable only via the proxy
 - [ ] `cargo test` + clippy green on the commit you deploy
