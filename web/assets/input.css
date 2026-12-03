@@ -22,6 +22,11 @@
 @source not "../../**/*.json";
 @source not "../../**/*.lock";
 
+/* Alpine dropdowns stay hidden until Alpine boots (no unstyled flash). */
+[x-cloak] {
+	display: none !important;
+}
+
 @layer base {
 	/* Tailwind v4 preflight sets buttons to cursor:default.
 	   Restore the pointer affordance (disabled keeps default). */
