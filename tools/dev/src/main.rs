@@ -483,6 +483,11 @@ fn cmd_background(root: &Path, port: &str) -> i32 {
             for ln in last_lines(&log_path(root), 20) {
                 println!("{ln}");
             }
+            // Don't orphan the watcher: nothing will ever become ready,
+            // and a flapping server (e.g. port conflict) would otherwise
+            // accumulate as a zombie competing for the port.
+            let _ = child.kill();
+            let _ = fs::remove_file(lock_path(root));
             return 1;
         }
         std::thread::sleep(Duration::from_millis(500));

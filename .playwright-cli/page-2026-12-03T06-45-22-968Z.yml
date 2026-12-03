@@ -1,0 +1,26 @@
+- generic [active] [ref=e1]:
+  - navigation [ref=e2]:
+    - generic [ref=e3]:
+      - link "fondasi" [ref=e4] [cursor=pointer]:
+        - /url: /
+      - link "todos" [ref=e5] [cursor=pointer]:
+        - /url: /todos
+      - link "notes" [ref=e6] [cursor=pointer]:
+        - /url: /notes
+      - link "login" [ref=e7] [cursor=pointer]:
+        - /url: /login
+      - link "register" [ref=e8] [cursor=pointer]:
+        - /url: /register
+  - main [ref=e9]:
+    - heading "login" [level=1] [ref=e10]
+    - generic [ref=e11]:
+      - generic [ref=e12]:
+        - text: email
+        - textbox "email" [ref=e13]
+      - generic [ref=e14]:
+        - text: password
+        - textbox "password" [ref=e15]
+      - button "sign in" [ref=e16] [cursor=pointer]
+    - paragraph [ref=e17]:
+      - link "forgot password?" [ref=e18] [cursor=pointer]:
+        - /url: /forgot

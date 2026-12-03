@@ -64,7 +64,14 @@ async fn main() {
 
     let addr = format!("0.0.0.0:{}", cfg.port);
     tracing::info!("fondasi listening {addr} env={} db={}", cfg.env, cfg.db_path);
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+    let listener = match tokio::net::TcpListener::bind(&addr).await {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            eprintln!("port {} is already in use — another server owns it (check `just dev-status`, stop the other one first, never run two)", cfg.port);
+            std::process::exit(1);
+        }
+        Err(e) => panic!("bind {addr}: {e}"),
+    };
     // with_connect_info: without this, ConnectInfo<SocketAddr> is absent
     // and all direct (non-proxy) traffic shares one "unknown" rate-limit
     // bucket. Required for per-IP limiting + client_ip logging.
