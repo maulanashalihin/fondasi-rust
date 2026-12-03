@@ -70,9 +70,17 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 
 ## HTMX vs Alpine (decision rule)
 
-- **HTMX (default):** anything needing the server — form submits, DB search/filter, pagination (`?page=N`), toggles/deletes, partial loads (`todos_list`), polling. Rule of thumb: *touches the database or needs fresh HTML from the server → HTMX.*
-- **Alpine.js (sprinkles only):** purely local UI state with no round-trip — dropdowns, modals, tabs, show/hide, dismissible alerts, confirm dialogs, character counters. Rule: *no server data + nothing to persist → Alpine.*
+- **HTMX (default):** anything needing the server — form submits, live search, pagination (`?page=N`), toggles/deletes, partial loads (`todos_list`), polling. Rule of thumb: *touches the database or needs fresh HTML from the server → HTMX.*
+- **Alpine.js (sprinkles only):** purely local UI state with no round-trip — dropdowns, modals, tabs, show/hide, dismissible alerts, confirm dialogs, character counters. Rule: *no server data + nothing to persist → Alpine.* Alpine-gated markup MUST carry `x-cloak` (+ the `[x-cloak]` CSS rule) so nothing flashes unstyled before Alpine boots.
 - **Never:** render lists from client-side JSON fetch (duplicates the partials — use HTMX partials), client-side routing, or business logic / security-relevant validation in Alpine (validate server-side; Alpine is progressive enhancement only). No `onclick="..."` attributes and no inline `<script>` blocks — both are blocked by our Content-Security-Policy; use external files + `hx-on:` handlers instead.
+
+## Rendering rule (full page vs partial)
+
+- **GET navigation always full-renders** (layout + body): search, pagination, edit pages, and every direct URL visit. URLs must work standalone — shareable, refresh-safe, no-JS.
+- **Live updates swap partials:** `hx-get`/`hx-post` + server checks the `hx-request` header → returns the fragment only, else the full page. Same handler serves both — never a separate JSON endpoint.
+- **State in the URL stays in the URL:** interactive filters use `hx-push-url="true"` so back-button/bookmark keep working (e.g. live search pushes `?q=`).
+- **Forms always keep `method` + `action`** (plain-POST fallback). htmx is enhancement, not the only path — register/login/search must work with JS disabled.
+- **Empty states live in the partial**, not the page shell — otherwise an hx swap wipes the message and shows a blank list.
 
 ## Testing
 
