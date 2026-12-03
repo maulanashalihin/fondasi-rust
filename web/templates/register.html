@@ -1,5 +1,5 @@
 <h1 class="text-2xl font-bold tracking-tight dark:text-white">register</h1>
-{% if top != "" %}<p class="mt-2 text-red-600 dark:text-red-400" role="alert">{{ top }}</p>{% endif %}
+{% if top != "" %}<p class="mt-4 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 py-2 pl-3 pr-3 text-sm text-red-900 shadow-sm dark:border-red-800 dark:bg-red-950 dark:text-red-100" role="alert"><span class="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-red-600 text-white dark:bg-red-500 dark:text-red-950" aria-hidden="true"><svg class="h-4 w-4" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg></span><span class="flex-1">{{ top }}</span></p>{% endif %}
 <form method="POST" action="/register" class="mt-4 flex flex-col gap-2 max-w-sm">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"/>
 <label class="flex flex-col gap-1 text-sm dark:text-gray-200"><span class="font-medium">email</span>
