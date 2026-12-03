@@ -88,6 +88,11 @@ impl T {
         (s, b)
     }
 
+    pub async fn hx_get(&mut self, uri: &str) -> (StatusCode, String) {
+        let (s, _, b) = self.call("GET", uri, None, true).await;
+        (s, b)
+    }
+
     /// Register + verify + login (mirror loginTestUser).
     pub async fn login(email: &str) -> Self {
         let mut t = Self::new(true);

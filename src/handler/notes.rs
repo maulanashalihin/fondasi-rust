@@ -69,13 +69,22 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
         .await
         .unwrap_or_default()
     };
-    let is_empty = rows.is_empty();
-    let list = templates::s(templates::NoteListT { items: items_of(rows) });
+    let list = list_html(rows, &query);
+    // htmx live search (hx-get on the form + hx-push-url): swap only #list.
+    // Direct visits and no-JS submits get the full page below.
+    if ctx.headers.contains_key("hx-request") {
+        return Html(list);
+    }
     let body = templates::s(templates::NotesT {
-        csrf: ctx.csrf.clone(), q: query.clone(), list, is_empty,
+        csrf: ctx.csrf.clone(), q: query.clone(), list,
         page, total_pages: total_pages(total), base: base(&query),
     });
     Html(render_page(&ctx, body))
+}
+
+fn list_html(rows: Vec<db::notes::NoteRow>, q: &str) -> String {
+    let is_empty = rows.is_empty();
+    templates::s(templates::NoteListT { items: items_of(rows), q: q.to_string(), is_empty })
 }
 
 fn render_page(ctx: &Ctx, body: String) -> String {
@@ -100,7 +109,7 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
     if is_hx {
         let pool = s.pool.clone();
         let rows = db::blocking(&pool, move |c| db::notes::list_page(c, u.id, PER_PAGE, 0)).await.unwrap_or_default();
-        return Html(templates::s(templates::NoteListT { items: items_of(rows) })).into_response();
+        return Html(list_html(rows, "")).into_response();
     }
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, "/notes".parse().unwrap());
@@ -200,6 +209,13 @@ mod tests {
         // HTMX create
         let (s, b) = t.hx_post("/notes", "title=hx-note").await;
         assert!(s == StatusCode::OK && b.contains("hx-note"), "{b}");
+        // HTMX live search: partial only (no layout), with match / no-match
+        let (s, b) = t.hx_get("/notes?q=groceries").await;
+        assert!(s == StatusCode::OK && b.contains("buy coffee") && !b.contains("<html"), "{b}");
+        let (s, b) = t.hx_get("/notes?q=zzz-no-such-note").await;
+        assert!(s == StatusCode::OK && b.contains("No notes match your search"), "{b}");
+        let (s, b) = t.hx_get("/notes").await;
+        assert!(s == StatusCode::OK && b.contains("hx-note") && !b.contains("<html"), "{b}");
         // validation + 404 + anon
         let (s, _, _) = t.post("/notes", "title=").await;
         assert_eq!(s, StatusCode::BAD_REQUEST);

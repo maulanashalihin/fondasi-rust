@@ -125,7 +125,6 @@ pub struct NotesT {
     pub csrf: String,
     pub q: String,
     pub list: String,
-    pub is_empty: bool,
     pub page: i64,
     pub total_pages: i64,
     pub base: String,
@@ -135,6 +134,8 @@ pub struct NotesT {
 #[template(path = "notes_list.html")]
 pub struct NoteListT {
     pub items: Vec<NoteItem>,
+    pub q: String,
+    pub is_empty: bool,
 }
 
 #[derive(Template)]

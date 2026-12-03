@@ -1,5 +1,5 @@
 <h1 class="text-2xl font-bold tracking-tight">notes</h1>
-<form method="GET" action="/notes" class="mt-4 flex gap-2">
+<form method="GET" action="/notes" hx-get="/notes" hx-target="#list" hx-swap="innerHTML" hx-push-url="true" hx-trigger="submit, keyup changed delay:400ms" class="mt-4 flex gap-2">
 <input class="rounded-lg border border-gray-300 p-2 flex-1 min-w-0 text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20" name="q" placeholder="search title or body..." value="{{ q }}"/>
 <button class="rounded-lg border border-gray-300 bg-white px-4 min-h-[44px] shrink-0">search</button>
 </form>
@@ -10,7 +10,7 @@
 <button class="bg-black text-white px-4 min-h-[44px] sm:shrink-0">add</button>
 </form>
 <div id="list" class="mt-4">
-{% if is_empty %}{% if q == "" %}<p class="rounded-lg border border-dashed p-4 text-center text-gray-500">No notes yet. Add one above.</p>{% else %}<p class="rounded-lg border border-dashed p-4 text-center text-gray-500">No notes match your search.</p>{% endif %}{% else %}{{ list|safe }}{% endif %}
+{{ list|safe }}
 </div>
 {% if total_pages > 1 %}<nav class="mt-4 flex gap-2 items-center">
 {% if page > 1 %}<a class="rounded-lg border border-gray-300 bg-white px-3 min-h-[44px] inline-flex items-center" href="{{ base }}page={{ page - 1 }}">‹ prev</a>{% endif %}
