@@ -63,7 +63,10 @@ async fn main() {
     let addr = format!("0.0.0.0:{}", cfg.port);
     tracing::info!("fondasi listening {addr} env={} db={}", cfg.env, cfg.db_path);
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
-    axum::serve(listener, app)
+    // with_connect_info: without this, ConnectInfo<SocketAddr> is absent
+    // and all direct (non-proxy) traffic shares one "unknown" rate-limit
+    // bucket. Required for per-IP limiting + client_ip logging.
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
         .unwrap();
