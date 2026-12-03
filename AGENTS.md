@@ -100,7 +100,7 @@ Same 6 steps every time. Example: CRUD posts.
 
 ## File splitting rules
 
-- `src/handler/`: one file per domain (`auth.rs`, `todos.rs`, `notes.rs`, `errors.rs`). Split past ±300 lines.
+- `src/handler/`: one file per domain (`auth.rs`, `todos.rs`, `notes.rs`, `errors.rs`). Split past ±500 lines of non-test code — tests stay colocated in the same file (idiomatic Rust); all auth flows live in `auth.rs` as one unit, don't split by flow.
 - `web/templates/`: one file per domain + `_list` partials for HTMX (`todos.html` vs `todos_list.html`). Full page vs partial: distinct suffixes, never generic names.
 - CSS: source lives only in `web/assets/input.css`; `web/static/app.css` is build output (committed, rebuilt via `just css`) — never edit it by hand. Only `web/templates/**/*.html` is scanned (explicit `@source` + `@source not` for everything else in `input.css`); if you add a new text extension tailwind can read, add its `@source not` glob too, or prose words leak into `app.css` as junk utilities.
 - Scaffolder `tools/new` mirrors this layout: new gitignored build-output dirs or repo-only files go in its strip list; new build-relevant renames go in its `rename_crate` (currently `Cargo.toml` + `justfile` + `Dockerfile` + workspace members); new prose-heavy dirs also go in `input.css` `@source not`.
