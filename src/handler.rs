@@ -279,7 +279,10 @@ pub(crate) fn json(status: StatusCode, v: serde_json::Value) -> impl IntoRespons
 
 /// Truncated-second uptime like Go (`1m2s`, never sub-second noise).
 fn uptime(s: &AppState) -> String {
-    let secs = s.started_at.elapsed().as_secs();
+    fmt_uptime(s.started_at.elapsed().as_secs())
+}
+
+fn fmt_uptime(secs: u64) -> String {
     if secs < 60 {
         format!("{secs}s")
     } else if secs < 3600 {
@@ -383,6 +386,39 @@ mod tests {
         let p = super::health_payload(&t.state).await;
         assert!(p.contains("queue_depth"), "{p}");
         assert!(p.contains("uptime"), "{p}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn events_first_send_failure_returns() {
+        // drop the stream immediately: the first send fails, handler returns
+        use axum::http::Request;
+        use tower::ServiceExt;
+        let t = testsupport::T::new(true);
+        let req = Request::builder().uri("/events").body(axum::body::Body::empty()).unwrap();
+        let resp = t.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        drop(resp.into_body());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn events_second_send_failure_returns() {
+        // read the first frame, then drop: the 5s tick send fails
+        use axum::http::Request;
+        use tower::ServiceExt;
+        use http_body_util::BodyExt;
+        let t = testsupport::T::new(true);
+        let req = Request::builder().uri("/events").body(axum::body::Body::empty()).unwrap();
+        let resp = t.app.clone().oneshot(req).await.unwrap();
+        let mut body = resp.into_body();
+        let f = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+            .await
+            .expect("first frame")
+            .expect("stream open")
+            .expect("decodable");
+        assert!(String::from_utf8_lossy(&f.into_data().expect("data")).contains("queue_depth"));
+        drop(body);
+        tokio::time::sleep(std::time::Duration::from_millis(6100)).await;
     }
 
     #[tokio::test]
@@ -512,4 +548,96 @@ mod tests {
         assert_eq!(super::mime_for("a.woff"), "font/woff");
         assert_eq!(super::mime_for("a.bin"), "application/octet-stream");
     }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::{fmt_uptime, testsupport, wants_json};
+    use axum::http::{HeaderMap, StatusCode};
+
+    #[test]
+    fn fmt_uptime_boundaries() {
+        assert_eq!(fmt_uptime(0), "0s");
+        assert_eq!(fmt_uptime(59), "59s");
+        assert_eq!(fmt_uptime(61), "1m1s");
+        assert_eq!(fmt_uptime(3599), "59m59s");
+        assert_eq!(fmt_uptime(3600), "1h0m0s");
+        assert_eq!(fmt_uptime(3661), "1h1m1s");
+    }
+
+    #[test]
+    fn wants_json_matrix() {
+        assert!(wants_json(Some("format=json"), &HeaderMap::new()));
+        let mut h = HeaderMap::new();
+        h.insert(axum::http::header::ACCEPT, "application/json".parse().unwrap());
+        assert!(wants_json(None, &h));
+        assert!(!wants_json(None, &HeaderMap::new()));
+        let mut h2 = HeaderMap::new();
+        h2.insert(axum::http::header::ACCEPT, "text/html".parse().unwrap());
+        assert!(!wants_json(None, &h2));
+    }
+
+    #[tokio::test]
+    async fn healthz_broken_db_is_503() {
+        let t0 = testsupport::T::new(true);
+        let mut state = t0.state.clone();
+        let manager =
+            r2d2_sqlite::SqliteConnectionManager::file("/proc/definitely-not-here-12345/x.db");
+        // min_idle(0): stay lazy so build succeeds; the first checkout fails instead.
+        // connection_timeout tiny: r2d2 defaults to 30s of retrying a dead DB.
+        state.pool = std::sync::Arc::new(
+            r2d2::Pool::builder()
+                .max_size(1)
+                .min_idle(Some(0))
+                .connection_timeout(std::time::Duration::from_millis(100))
+                .build(manager)
+                .unwrap(),
+        );
+        let mut t = testsupport::T::anon(&state);
+        let (s, b) = t.get("/healthz").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(b, "unhealthy");
+        let (s, _, b) = t.get_full("/healthz?format=json").await;
+        assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(b.contains("db ping failed"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn health_json_without_jobs_table_has_no_queue_depth() {
+        let t0 = testsupport::T::new(true);
+        let pool = t0.state.pool.clone();
+        crate::db::blocking(&pool, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
+        let mut t = testsupport::T::anon(&t0.state);
+        let (s, b) = t.get_json("/healthz").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(!b.contains("queue_depth"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn healthz_started_at_uptime() {
+        let t0 = testsupport::T::new(true);
+        let mut state = t0.state.clone();
+        state.started_at = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(90))
+            .unwrap_or_else(std::time::Instant::now);
+        let mut t = testsupport::T::anon(&state);
+        let (s, h, b) = t.get_full("/healthz?format=json").await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h.get("content-type").unwrap(), "application/json");
+        assert!(b.contains("1m30s"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn favicon_missing_is_404() {
+        let t0 = testsupport::T::new(true);
+        let mut state = t0.state.clone();
+        let empty = tempfile::tempdir().unwrap();
+        state.static_dir = empty.path().to_str().unwrap().to_string();
+        let mut t = testsupport::T::anon(&state);
+        let (s, _) = t.get("/favicon.ico").await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+
+
+
 }

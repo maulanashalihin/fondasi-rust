@@ -897,3 +897,112 @@ mod tests {
         assert_eq!(h.get(header::LOCATION).unwrap(), "/");
     }
 }
+
+
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::super::testsupport;
+    use axum::http::StatusCode;
+
+    async fn drop_table(t: &testsupport::T, sql: &str) {
+        let pool = t.state.pool.clone();
+        let sql = sql.to_string();
+        crate::db::blocking(&pool, move |c| {
+            c.execute_batch(&sql).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn make_reset_token(t: &testsupport::T, email: &str) -> String {
+        let pool = t.state.pool.clone();
+        let (raw, hash) = crate::auth::token::new_token();
+        let email = email.to_string();
+        crate::db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email=?", [&email], |r| r.get(0)).map_err(|e: rusqlite::Error| e.to_string())?;
+            crate::db::resets::create_reset(c, &hash, uid).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        raw
+    }
+
+    async fn make_verify_token(t: &testsupport::T, email: &str) -> String {
+        let pool = t.state.pool.clone();
+        let (raw, hash) = crate::auth::token::new_token();
+        let email = email.to_string();
+        crate::db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email=?", [&email], |r| r.get(0)).map_err(|e: rusqlite::Error| e.to_string())?;
+            crate::db::verifications::create_verification(c, &hash, uid).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        raw
+    }
+
+    #[tokio::test]
+    async fn shape_errors_stay_per_field() {
+        let mut t = testsupport::T::new(true);
+        let (s, _, b) = t.post("/login", "email=bad&password=x").await;
+        assert!(s == StatusCode::OK && b.contains("email invalid"), "{s} {b}");
+        let (s, _, b) = t.post("/forgot", "email=bad").await;
+        assert!(s == StatusCode::OK && b.contains("email invalid"), "{s} {b}");
+        let (s, _, b) = t.post("/verify-resend", "email=bad").await;
+        assert!(s == StatusCode::OK && b.contains("email invalid"), "{s} {b}");
+    }
+
+    #[tokio::test]
+    async fn broken_table_500s() {
+        // register sessions-create failure (no-verify instant login)
+        let mut t = testsupport::T::new(false);
+        drop_table(&t, "DROP TABLE sessions").await;
+        let (s, _, _) = t.post("/register", "email=a%40t.id&password=password123").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+
+        // register verification-create failure
+        let mut t = testsupport::T::new(true);
+        drop_table(&t, "DROP TABLE email_verifications").await;
+        let (s, _, _) = t.post("/register", "email=b%40t.id&password=password123").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+
+        // login sessions-create failure
+        let mut t = testsupport::T::login("sessfail@t.id").await;
+        drop_table(&t, "DROP TABLE sessions").await;
+        let (s, _, _) = t.post("/login", "email=sessfail%40t.id&password=password123").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+
+        // forgot create-reset failure
+        let mut t = testsupport::T::login("rstfail@t.id").await;
+        drop_table(&t, "DROP TABLE password_resets").await;
+        let (s, _, _) = t.post("/forgot", "email=rstfail%40t.id").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+
+        // resend create-verification failure (unverified user)
+        let mut t = testsupport::T::new(true);
+        let (s, _, _) = t.post("/register", "email=rs%40t.id&password=password123").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        drop_table(&t, "DROP TABLE email_verifications").await;
+        let (s, _, _) = t.post("/verify-resend", "email=rs%40t.id").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[tokio::test]
+    async fn trigger_abort_500s_and_rolls_back() {
+        // reset: abort the UPDATE on users -> whole tx fails
+        let mut t = testsupport::T::login("rstw@t.id").await;
+        let raw = make_reset_token(&t, "rstw@t.id").await;
+        drop_table(&t, "CREATE TRIGGER no_upd BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT, 'nope'); END").await;
+        let (s, _, _) = t.post("/reset", &format!("token={raw}&password=newpassword123")).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+
+        // verify: abort the UPDATE on users -> whole tx fails
+        let mut t = testsupport::T::new(true);
+        let (s, _, _) = t.post("/register", "email=meu%40t.id&password=password123").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let raw = make_verify_token(&t, "meu@t.id").await;
+        drop_table(&t, "CREATE TRIGGER no_vupd BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT, 'nope'); END").await;
+        let (s, _) = t.get(&format!("/verify?token={raw}")).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}

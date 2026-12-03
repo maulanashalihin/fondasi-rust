@@ -146,6 +146,50 @@ mod tests {
         assert!(!run_once(&pool, &fail).await);
     }
 
+    struct FlagSender {
+        sent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+    impl mail::Sender for FlagSender {
+        fn send(&self, _to: &str, _s: &str, _h: &str, _t: &str) -> Result<(), String> {
+            self.sent.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn send_mail_falls_back_to_sync_on_enqueue_failure() {
+        let (pool, _conn) = test_pool();
+        let p = pool.clone();
+        db::blocking(&p, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
+        // enqueue fails (no table) -> sync send path instead
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sender: Arc<dyn mail::Sender> = Arc::new(FlagSender { sent: flag.clone() });
+        send_mail(&pool, &sender, "a@t.id", "hi", "<p>h</p>", "t").await;
+        assert!(flag.load(std::sync::atomic::Ordering::SeqCst), "sync fallback must send");
+    }
+
+    #[tokio::test]
+    async fn run_once_false_when_claim_fails() {
+        let (pool, _conn) = test_pool();
+        let p = pool.clone();
+        db::blocking(&p, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
+        let (pool, sender) = state(pool);
+        assert!(!run_once(&pool, &sender).await);
+    }
+
+    #[tokio::test]
+    async fn start_polls_until_cancelled() {
+        let (pool, _conn) = test_pool();
+        enqueue_mail(&pool, "a@t.id", "hi", "<p>h</p>", "hi").await.unwrap();
+        let (pool, sender) = state(pool);
+        let poller = tokio::spawn(start(pool.clone(), sender));
+        // let the 1s ticker fire at least once, then stop it
+        tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+        poller.abort();
+        let p = pool.clone();
+        assert_eq!(db::blocking(&p, |c| db::jobs::count(c)).await.unwrap(), 0);
+    }
+
     #[tokio::test]
     async fn corrupt_and_unknown_payloads_are_dropped() {
         let (pool, _conn) = test_pool();

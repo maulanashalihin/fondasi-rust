@@ -181,6 +181,16 @@ mod tests {
     }
 
     #[test]
+    fn display_user_fallback_initial() {
+        let u = DisplayUser::new("!!!".into(), "a@b.c".into(), false);
+        assert_eq!(u.initial, "?");
+        assert_eq!(u.full, "!!!");
+        let u = DisplayUser::new("Ada".into(), "a@b.c".into(), true);
+        assert_eq!(u.initial, "A");
+        assert!(u.is_admin);
+    }
+
+    #[test]
     fn flash_msg_converts_from_flash() {
         let msg = FlashMsg::from(Flash { kind: "error".into(), msg: "bad".into() });
         assert_eq!(msg.kind, "error");

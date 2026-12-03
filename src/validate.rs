@@ -52,10 +52,10 @@ pub fn register(email: &str, password: &str) -> Errors {
     let mut e = Errors::new();
     if !required(email) {
         add(&mut e, "email", "email required");
-    } else if !is_email(email) {
-        add(&mut e, "email", "email invalid");
     } else if !max_len(email, 254) {
         add(&mut e, "email", "email too long (max 254)");
+    } else if !is_email(email) {
+        add(&mut e, "email", "email invalid");
     }
     if !required(password) {
         add(&mut e, "password", "password required");
@@ -160,6 +160,27 @@ mod tests {
         assert!(get(&todo(&"x".repeat(201)), "title").contains("too long"));
         assert!(!get(&note("", ""), "title").is_empty());
         assert!(!get(&note("ok", &"x".repeat(5001)), "body").is_empty());
+    }
+
+    #[test]
+    fn edge_branches() {
+        // add(): empty message and nil-map are silent no-ops
+        let mut e = Errors::new();
+        add(&mut e, "f", "");
+        assert!(e.is_empty());
+        // register edges
+        assert!(get(&register("e2e@t.id", ""), "password").contains("required"));
+        assert!(get(&register("e2e@t.id", &"x".repeat(201)), "password").contains("too long"));
+        assert!(get(&register(&format!("{}@t.id", "a".repeat(250)), "password123"), "email").contains("too long"));
+        assert!(get(&login_format("", "x"), "email").contains("required"));
+        // password_change branches
+        assert!(password_change("tok", "password123").is_empty());
+        let e = password_change("tok", "");
+        assert!(get(&e, "password").contains("required"));
+        let e = password_change("tok", &"x".repeat(201));
+        assert!(get(&e, "password").contains("too long"));
+        // note title too long (body covered elsewhere)
+        assert!(get(&note(&"y".repeat(201), "b"), "title").contains("too long"));
     }
 
     #[test]

@@ -340,3 +340,69 @@ mod tests {
         assert!(s == StatusCode::OK && b.contains("deleted"), "{s} {b}");
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::super::testsupport;
+    use axum::http::StatusCode;
+
+    async fn drop_table(t: &testsupport::T, sql: &str) {
+        let pool = t.state.pool.clone();
+        let sql = sql.to_string();
+        crate::db::blocking(&pool, move |c| c.execute_batch(&sql).map_err(|e| e.to_string()))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn fallback_search_matches_without_fts_tokens() {
+        let mut t = testsupport::T::login("fallback@t.id").await;
+        let (s, _, _) = t.post("/notes", "title=wow%21%21%21&body=x").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        // "!!!" has no FTS tokens -> instr() fallback must still find it
+        let (s, b) = t.get("/notes?q=%21%21%21").await;
+        assert!(s == StatusCode::OK && b.contains("wow!!!"), "{b}");
+    }
+
+    #[tokio::test]
+    async fn json_create_update_delete_and_all_500s() {
+        let mut t = testsupport::T::login("cov-n@t.id").await;
+        t.enable_json_api();
+        let (s, b) = t.post_json("/notes", "title=n1&body=b").await;
+        assert_eq!(s, StatusCode::CREATED);
+        assert!(b.contains("n1"), "{b}");
+        // JSON validation error carries the message, not the page
+        let (s, b) = t.post_json("/notes", "title=").await;
+        assert!(s == StatusCode::UNPROCESSABLE_ENTITY && b.contains("title required"), "{s} {b}");
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='n1'").await;
+        // JSON update with an overlong body reports the body message
+        let (s, b) = t.post_json(&format!("/notes/{id}"), &format!("title=ok&body={}", "b".repeat(6000))).await;
+        assert!(s == StatusCode::UNPROCESSABLE_ENTITY && b.contains("body too long"), "{s} {b}");
+        let (s, b) = t.post_json(&format!("/notes/{id}"), "title=n2&body=b2").await;
+        assert!(s == StatusCode::OK && b.contains("updated"), "{s} {b}");
+        let (s, b) = t.post_json(&format!("/notes/{id}/delete"), "").await;
+        assert!(s == StatusCode::OK && b.contains("deleted"), "{s} {b}");
+
+        drop_table(&t, "DROP TABLE notes").await;
+        let (s, _) = t.post_json("/notes", "title=x&body=y").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _) = t.post_json(&format!("/notes/{id}"), "title=x&body=y").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _) = t.post_json(&format!("/notes/{id}/delete"), "").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _, _) = t.post("/notes", "title=x&body=y").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _, _) = t.post(&format!("/notes/{id}"), "title=x&body=y").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _, _) = t.post(&format!("/notes/{id}/delete"), "").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        // plain validation error on update selects the body message
+        let mut t2 = testsupport::T::login("cov-n2@t.id").await;
+        let (s, _, _) = t2.post("/notes", "title=zz&body=b").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let nid: i64 = testsupport::q(&t2.state, "SELECT id FROM notes WHERE title='zz'").await;
+        let (s, b) = t2.hx_post(&format!("/notes/{nid}"), &format!("title=ok&body={}", "b".repeat(6000))).await;
+        // HX update failures are plain 400s (no JSON negotiation on that path)
+        assert!(s == StatusCode::BAD_REQUEST && b.contains("body too long"), "{s} {b}");
+    }
+}

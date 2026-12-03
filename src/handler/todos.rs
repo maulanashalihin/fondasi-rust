@@ -242,3 +242,44 @@ mod tests {
         assert!(s == StatusCode::UNPROCESSABLE_ENTITY && b.contains("title required"), "{s} {b}");
     }
 }
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::super::testsupport;
+    use axum::http::StatusCode;
+
+    async fn drop_table(t: &testsupport::T, sql: &str) {
+        let pool = t.state.pool.clone();
+        let sql = sql.to_string();
+        crate::db::blocking(&pool, move |c| c.execute_batch(&sql).map_err(|e| e.to_string()))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn json_toggle_delete_and_all_500s() {
+        let mut t = testsupport::T::login("cov-t@t.id").await;
+        t.enable_json_api();
+        let (s, b) = t.post_json("/todos", "title=j1").await;
+        assert!(s == StatusCode::CREATED && b.contains("j1"), "{s} {b}");
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM todos WHERE title='j1'").await;
+        let (s, b) = t.post_json(&format!("/todos/{id}/toggle"), "").await;
+        assert!(s == StatusCode::OK && b.contains("toggled"), "{s} {b}");
+        let (s, b) = t.post_json(&format!("/todos/{id}/delete"), "").await;
+        assert!(s == StatusCode::OK && b.contains("deleted"), "{s} {b}");
+
+        drop_table(&t, "DROP TABLE todos").await;
+        let (s, _) = t.post_json("/todos", "title=x").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _) = t.post_json(&format!("/todos/{id}/toggle"), "").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _) = t.post_json(&format!("/todos/{id}/delete"), "").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _, _) = t.post("/todos", "title=x").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _, _) = t.post(&format!("/todos/{id}/toggle"), "").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+        let (s, _, _) = t.post(&format!("/todos/{id}/delete"), "").await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}

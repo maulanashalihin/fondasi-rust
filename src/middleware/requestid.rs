@@ -92,6 +92,34 @@ mod tests {
         "x"
     }
 
+    async fn boom() -> StatusCode {
+        StatusCode::INTERNAL_SERVER_ERROR
+    }
+    async fn missing() -> StatusCode {
+        StatusCode::NOT_FOUND
+    }
+
+    #[tokio::test]
+    async fn access_log_error_and_warn_branches() {
+        for (route, status) in [("/boom", StatusCode::INTERNAL_SERVER_ERROR), ("/missing", StatusCode::NOT_FOUND)] {
+            let on = AccessLog { mode: AccessLogMode::Errors, trust_proxy: false };
+            let app = Router::new()
+                .route("/boom", get(boom))
+                .route("/missing", get(missing))
+                .layer(axum::middleware::from_fn_with_state(on, access_log));
+            let r = app
+                .oneshot(Request::builder().uri(route).body(axum::body::Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(r.status(), status);
+        }
+        // Off mode skips logging entirely
+        let off = AccessLog { mode: AccessLogMode::Off, trust_proxy: false };
+        let app = Router::new().route("/boom", get(boom)).layer(axum::middleware::from_fn_with_state(off, access_log));
+        let r = app.oneshot(Request::builder().uri("/boom").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
     #[tokio::test]
     async fn echo_and_generate() {
         let app = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn(request_id));

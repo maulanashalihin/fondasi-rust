@@ -518,6 +518,17 @@ mod tests {
     }
 
     #[test]
+    fn restore_unset_key_removes_var() {
+        let _guard = lock();
+        env::set_var("FONDASI_TEST_RESTORE_ME", "x");
+        restore("FONDASI_TEST_RESTORE_ME", None);
+        assert!(env::var("FONDASI_TEST_RESTORE_ME").is_err());
+        restore("FONDASI_TEST_RESTORE_ME", Some("y".into()));
+        assert_eq!(env::var("FONDASI_TEST_RESTORE_ME").unwrap(), "y");
+        env::remove_var("FONDASI_TEST_RESTORE_ME");
+    }
+
+    #[test]
     fn dotenv_missing_file_is_noop() {
         let _guard = lock();
         load_dotenv(

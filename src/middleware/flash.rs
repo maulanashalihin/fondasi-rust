@@ -114,8 +114,17 @@ mod tests {
         // valid base64 but no kind|msg separator -> no flash
         let encoded = URL_SAFE_NO_PAD.encode("noseparator");
         let req = Request::builder().uri("/").header(header::COOKIE, format!("{FLASH_COOKIE}={encoded}")).body(axum::body::Body::empty()).unwrap();
-        let resp = app.oneshot(req).await.unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
         let b = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
         assert_eq!(&b[..], b"none");
+        // valid cookie through the same handler exercises the Some arm
+        let mut headers = axum::http::HeaderMap::new();
+        set_flash(&mut headers, "info", "hi");
+        let val = headers.get(header::SET_COOKIE).unwrap().to_str().unwrap().to_string();
+        let cookie = val.split(';').next().unwrap();
+        let req = Request::builder().uri("/").header(header::COOKIE, cookie).body(axum::body::Body::empty()).unwrap();
+        let resp = app.oneshot(req).await.unwrap();
+        let b = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
+        assert_eq!(&b[..], b"info:hi");
     }
 }

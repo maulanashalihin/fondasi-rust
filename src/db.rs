@@ -176,6 +176,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn slow_query_threshold_logs() {
+        let (pool, _conn) = super::testutil::test_pool();
+        super::set_slow_threshold(1);
+        // sleep guarantees elapsed >= threshold -> warn branch
+        super::blocking(&pool, |_c: &mut rusqlite::Connection| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            Ok::<_, String>(())
+        })
+        .await
+        .unwrap();
+        // back to zero: silent fast path
+        super::set_slow_threshold(0);
+        super::blocking(&pool, |c: &mut rusqlite::Connection| {
+            c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn blocking_join_error_maps_to_err() {
+        // a panicking closure makes the join handle fail
+        let (pool, _conn) = super::testutil::test_pool();
+        let out = super::blocking(&pool, |_: &mut rusqlite::Connection| -> Result<i64, String> {
+            panic!("boom");
+            #[allow(unreachable_code)]
+            Ok(0)
+        })
+        .await;
+        assert!(out.is_err());
+    }
+
+    #[test]
+    fn open_bare_filename_skips_mkdir() {
+        let _guard = std::sync::Mutex::new(());
+        let _lock = _guard.lock().unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_current_dir(dir.path()).unwrap();
+        let pool = super::open("bare.db");
+        drop(pool);
+        std::env::set_current_dir(cwd).unwrap();
+        assert!(dir.path().join("bare.db").exists());
+    }
+
+    #[tokio::test]
     async fn ping_ok() {
         let (pool, _conn) = super::testutil::test_pool();
         super::ping(&pool).await.unwrap();

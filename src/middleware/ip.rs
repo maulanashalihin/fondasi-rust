@@ -40,6 +40,19 @@ mod tests {
     }
 
     #[test]
+    fn empty_and_unknown_headers_fall_through() {
+        let peer: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        // blank CF header is ignored, xff all-unknown is ignored
+        let mut h = HeaderMap::new();
+        h.insert("cf-connecting-forwarder", "x".parse().unwrap());
+        h.insert("cf-connecting-ip", "   ".parse().unwrap());
+        h.insert("x-forwarded-for", "unknown, ,unknown".parse().unwrap());
+        assert_eq!(real_ip(&h, Some(peer), true), "127.0.0.1");
+        // no peer at all -> unknown
+        assert_eq!(real_ip(&HeaderMap::new(), None, false), "unknown");
+    }
+
+    #[test]
     fn falls_back_to_xff_then_peer() {
         let peer: SocketAddr = "127.0.0.1:8080".parse().unwrap();
         let mut h = HeaderMap::new();
