@@ -18,6 +18,11 @@ pub struct Config {
     /// Per-request access log lines. Default on (Rails/Laravel behavior);
     /// set ACCESS_LOG=false for silence (or faster benchmarks).
     pub access_log: bool,
+    /// Trust proxy headers (`CF-Connecting-IP`, `X-Forwarded-For`) for IP
+    /// detection (rate limit). Set TRUST_PROXY=true when behind Cloudflare
+    /// or Caddy on the same host. Default false: headers are spoofable on
+    /// direct hits, so only the peer address is used.
+    pub trust_proxy: bool,
 }
 
 fn get(k: &str, def: &str) -> String {
@@ -46,6 +51,7 @@ impl Config {
             cf_account_id: get("CF_ACCOUNT_ID", ""),
             require_email_verification: get_bool("REQUIRE_EMAIL_VERIFICATION", true),
             access_log: get_bool("ACCESS_LOG", true),
+            trust_proxy: get_bool("TRUST_PROXY", false),
         }
     }
 
@@ -105,6 +111,7 @@ mod tests {
             cf_account_id: "".into(),
             require_email_verification: true,
             access_log: true,
+            trust_proxy: false,
         }
     }
 
@@ -144,7 +151,7 @@ mod tests {
     #[test]
     fn load_reads_env_and_defaults() {
         let _guard = lock();
-        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION", "ACCESS_LOG"];
+        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION", "ACCESS_LOG", "TRUST_PROXY"];
         let prev: Vec<(String, Option<String>)> =
             keys.iter().map(|k| (k.to_string(), saved(k))).collect();
         env::set_var("PORT", "9999");
@@ -154,6 +161,7 @@ mod tests {
         env::set_var("EMAIL_DRIVER", "smtp");
         env::set_var("REQUIRE_EMAIL_VERIFICATION", "false");
         env::set_var("ACCESS_LOG", "false");
+        env::set_var("TRUST_PROXY", "true");
         let cfg = Config::load();
         assert_eq!(cfg.port, "9999");
         assert_eq!(cfg.db_path, "/tmp/x.db");
@@ -162,6 +170,7 @@ mod tests {
         assert_eq!(cfg.email_driver, "smtp");
         assert!(!cfg.require_email_verification);
         assert!(!cfg.access_log);
+        assert!(cfg.trust_proxy);
         // Empty values fall back to defaults.
         env::set_var("PORT", "");
         env::remove_var("REQUIRE_EMAIL_VERIFICATION");

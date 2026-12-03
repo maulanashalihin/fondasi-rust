@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{extract::{ConnectInfo, Request}, http::StatusCode, middleware::Next, response::{IntoResponse, Response}};
+use axum::{extract::{ConnectInfo, Request}, http::{HeaderMap, StatusCode}, middleware::Next, response::{IntoResponse, Response}};
 
 struct Bucket {
     count: u32,
@@ -13,17 +13,46 @@ struct Bucket {
 }
 
 /// Fixed-window per-IP rate limit (mirrors fondasi: anti login brute-force).
-/// In-memory, enough for a single instance. Ignores X-Forwarded-For
-/// (spoofable) — uses the peer address as-is.
+/// In-memory, enough for a single instance.
+/// By default only the peer address is used — proxy headers are spoofable
+/// on direct hits. Set `trust_proxy` (TRUST_PROXY=true) when behind
+/// Cloudflare or Caddy, then `CF-Connecting-IP` wins, followed by the first
+/// entry of `X-Forwarded-For`.
 #[derive(Clone)]
 pub struct RateLimit {
     max: u32,
+    trust_proxy: bool,
     buckets: Arc<Mutex<HashMap<String, Bucket>>>,
 }
 
 impl RateLimit {
     pub fn new(max_per_minute: u32) -> Self {
-        Self { max: max_per_minute, buckets: Arc::new(Mutex::new(HashMap::new())) }
+        Self { max: max_per_minute, trust_proxy: false, buckets: Arc::new(Mutex::new(HashMap::new())) }
+    }
+
+    pub fn with_trust_proxy(mut self, trust_proxy: bool) -> Self {
+        self.trust_proxy = trust_proxy;
+        self
+    }
+
+    /// Resolve the client IP. Proxy headers are only honored when
+    /// `trust_proxy` is set (deploy behind CF/Caddy + firewall origin to
+    /// those proxies so direct-hit spoofing is impossible).
+    pub fn real_ip(headers: &HeaderMap, peer: Option<SocketAddr>, trust_proxy: bool) -> String {
+        if trust_proxy {
+            if let Some(cf) = headers.get("cf-connecting-ip").and_then(|v| v.to_str().ok()) {
+                let cf = cf.trim();
+                if !cf.is_empty() {
+                    return cf.to_string();
+                }
+            }
+            if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+                if let Some(first) = xff.split(',').map(str::trim).find(|s| !s.is_empty() && *s != "unknown") {
+                    return first.to_string();
+                }
+            }
+        }
+        peer.map(|p| p.ip().to_string()).unwrap_or_else(|| "unknown".to_string())
     }
 
     fn sweep_expired(m: &mut HashMap<String, Bucket>, now: Instant) {
@@ -31,11 +60,8 @@ impl RateLimit {
     }
 
     pub async fn layer(&self, req: Request, next: Next) -> Response {
-        let ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|c| c.0.ip().to_string())
-            .unwrap_or_else(|| "unknown".to_string());
+        let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+        let ip = Self::real_ip(req.headers(), peer, self.trust_proxy);
         let now = Instant::now();
         let over = {
             let mut m = self.buckets.lock().unwrap();
@@ -128,5 +154,42 @@ mod tests {
         assert_eq!(hit(&app, 99).await, StatusCode::OK);
         assert_eq!(hit(&app, 99).await, StatusCode::OK);
         assert_eq!(hit(&app, 99).await, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[test]
+    fn real_ip_trusts_cf_header_only_when_enabled() {
+        let peer: SocketAddr = "172.70.1.1:443".parse().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert("cf-connecting-ip", "203.0.113.7".parse().unwrap());
+        // Untrusted: spoofable header ignored, peer wins.
+        assert_eq!(RateLimit::real_ip(&h, Some(peer), false), "172.70.1.1");
+        // Trusted (behind Cloudflare): real client wins.
+        assert_eq!(RateLimit::real_ip(&h, Some(peer), true), "203.0.113.7");
+    }
+
+    #[test]
+    fn real_ip_falls_back_to_xff_then_peer() {
+        let peer: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", "198.51.100.9, 127.0.0.1".parse().unwrap());
+        assert_eq!(RateLimit::real_ip(&h, Some(peer), true), "198.51.100.9");
+        assert_eq!(RateLimit::real_ip(&HeaderMap::new(), Some(peer), true), "127.0.0.1");
+        assert_eq!(RateLimit::real_ip(&HeaderMap::new(), None, true), "unknown");
+    }
+
+    #[tokio::test]
+    async fn cf_ips_get_separate_buckets_behind_proxy() {
+        use axum::extract::State;
+        let rl = RateLimit::new(1).with_trust_proxy(true);
+        let app = Router::new().route("/", get(|| async { "ok" })).layer(axum::middleware::from_fn_with_state(rl, |State(s): State<RateLimit>, req: Request, next: Next| async move { s.layer(req, next).await }));
+        async fn hit_cf(app: &Router, cf_ip: &str) -> StatusCode {
+            let mut r = Request::builder().uri("/").header("cf-connecting-ip", cf_ip).body(axum::body::Body::empty()).unwrap();
+            r.extensions_mut().insert(ConnectInfo("172.70.1.1:443".parse::<SocketAddr>().unwrap()));
+            app.clone().oneshot(r).await.unwrap().status()
+        }
+        // Same edge peer, different clients: independent buckets.
+        assert_eq!(hit_cf(&app, "203.0.113.7").await, StatusCode::OK);
+        assert_eq!(hit_cf(&app, "203.0.113.7").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(hit_cf(&app, "198.51.100.9").await, StatusCode::OK);
     }
 }

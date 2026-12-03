@@ -105,7 +105,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
 /// full stack: flash + session + CSRF + full CSP).
 pub fn router(state: AppState) -> Router {
     let enforce_csrf = state.cfg.env == "prod";
-    let rl = mw::ratelimit::RateLimit::new(20);
+    let rl = mw::ratelimit::RateLimit::new(20).with_trust_proxy(state.cfg.trust_proxy);
     let machine = Router::new()
         .route("/healthz", get(healthz))
         .route(

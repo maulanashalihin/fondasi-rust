@@ -144,6 +144,7 @@ mod tests {
             cf_account_id: "a".into(),
             require_email_verification: true,
             access_log: true,
+            trust_proxy: false,
         }
     }
 
