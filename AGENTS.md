@@ -7,7 +7,7 @@ Guidelines for AI coding agents working on this repository.
 - **Rust 1.85** — axum 0.8 router, rusqlite (bundled, no system libs) + r2d2 pool (10).
 - **askama + HTMX + Alpine.js** — type-checked server templates, hypermedia partials, tiny client interactivity.
 - **rusqlite_migration** — migrations in `migrations/` (`00001_users.sql` style, one table per file, `M::up(include_str!(...))` per file in `src/db.rs`), embedded in the binary (no codegen, no `make gen` step).
-- **argon2** (RustCrypto, same PHC as Go: `$argon2id$v=19$m=65536,t=3,p=1`); DB sessions + HttpOnly cookies.
+- **argon2** (RustCrypto PHC `$argon2id$v=19$m=65536,t=3,p=1` — keep these params, hashes must stay verifiable); DB sessions + HttpOnly cookies.
 - **dulak pattern, NOT sqlc**: `src/db/<domain>.rs` holds ONE typed function per query over raw SQL. New query = new function + test in the same file.
 
 ## Layout
@@ -113,18 +113,19 @@ Same 6 steps every time. Example: CRUD posts.
 
 ## Design judgment (port, don't photocopy)
 
-fondasi Go is the **functional** reference (flows, auth semantics, copy,
-edge cases) — never the visual spec. Blind 1:1 ports ship decade-old taste.
-Rules:
+Existing app behavior (flows, auth semantics, copy, edge cases) is the
+**functional** reference — never the visual spec. Blind 1:1 copies ship
+decade-old taste. Rules:
 
-- **Match behavior, judge visuals.** Copy flows/copy/edge-cases from Go;
-  design every pixel as new work against current standards.
-- **Flag dated patterns BEFORE porting.** If a Go pattern looks old
+- **Match behavior, judge visuals.** Copy flows/copy/edge-cases from the
+  existing app; design every pixel as new work against the template's
+  design language (see below).
+- **Flag dated patterns BEFORE shipping.** If an existing pattern looks old
   (tinted full-width banners, bare error text, sharp boxes in a rounded
   system), say so up front and propose the modern alternative — never ship
   it and wait for screenshot complaints.
 - **Note every visual deviation** (commit message is enough) so diffs
-  against Go stay intentional, never accidental.
+  stay intentional, never accidental.
 - **Match the vibe of the current shell layout.** Whatever you make must
   look like it belongs to the existing shell (`web/templates/layout.html`):
   light, clean, subtle borders, black primary buttons, no foreign objects.
