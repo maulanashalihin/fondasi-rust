@@ -1,0 +1,17 @@
+[package]
+name = "fondasi-backup"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+
+[[bin]]
+name = "fondasi-backup"
+path = "src/main.rs"
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+flate2 = "1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -160,6 +160,7 @@ fn strip_template_outputs(root: &Path) {
         ".git",
         ".fondasi",
         "data",
+        "backups",
         "target",
         "tools/new", // the installer is one-time, not part of scaffolded apps
         ".tools",

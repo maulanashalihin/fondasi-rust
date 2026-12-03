@@ -69,11 +69,13 @@ pub fn display_user(req: &Request) -> Option<crate::templates::DisplayUser> {
 
 /// Ctx: per-request summary for handlers (no body — safe to combine with Form).
 /// User/CSRF/flash come from middleware; headers are for cookies + TLS detection.
+/// `query` is the raw query string (for `?format=json` detection).
 pub struct Ctx {
     pub user: Option<mw::session::User>,
     pub csrf: String,
     pub flash: Option<mw::flash::Flash>,
     pub headers: axum::http::HeaderMap,
+    pub query: Option<String>,
 }
 
 impl Ctx {
@@ -83,6 +85,7 @@ impl Ctx {
             csrf: mw::csrf::current(req),
             flash: mw::flash::current(req),
             headers: req.headers().clone(),
+            query: req.uri().query().map(str::to_string),
         }
     }
 }
@@ -99,6 +102,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
                 .unwrap_or_default(),
             flash: parts.extensions.get::<mw::flash::Flash>().cloned(),
             headers: parts.headers.clone(),
+            query: parts.uri.query().map(str::to_string),
         })
     }
 }
@@ -228,7 +232,7 @@ async fn home(req: Request) -> impl IntoResponse {
 
 async fn healthz(axum::extract::State(s): axum::extract::State<AppState>, req: Request) -> impl IntoResponse {
     if db::ping(&s.pool).await.is_err() {
-        if wants_json(&req) {
+        if wants_json(req.uri().query(), req.headers()) {
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 [(header::CONTENT_TYPE, "application/json")],
@@ -238,7 +242,7 @@ async fn healthz(axum::extract::State(s): axum::extract::State<AppState>, req: R
         }
         return (StatusCode::SERVICE_UNAVAILABLE, "unhealthy").into_response();
     }
-    if wants_json(&req) {
+    if wants_json(req.uri().query(), req.headers()) {
         let mut body = format!("{{\"status\":\"ok\",\"env\":{:?},\"uptime\":{:?}", s.cfg.env, uptime(&s));
         let pool = s.pool.clone();
         if let Ok(n) = db::blocking(&pool, |c| db::jobs::count(c)).await {
@@ -251,8 +255,8 @@ async fn healthz(axum::extract::State(s): axum::extract::State<AppState>, req: R
 }
 
 /// JSON when `?format=json` or `Accept: application/json` (mirrors Go wantsJSON).
-fn wants_json(req: &Request) -> bool {
-    if req.uri().query().is_some_and(|q| {
+pub(crate) fn wants_json(query: Option<&str>, headers: &axum::http::HeaderMap) -> bool {
+    if query.is_some_and(|q| {
         q.split('&').any(|p| {
             let mut kv = p.splitn(2, '=');
             kv.next() == Some("format") && kv.next() == Some("json")
@@ -260,12 +264,17 @@ fn wants_json(req: &Request) -> bool {
     }) {
         return true;
     }
-    req.headers()
+    headers
         .get_all(header::ACCEPT)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .any(|part| part.trim().split(';').next().unwrap_or("").trim() == "application/json")
+}
+
+/// JSON envelope (mirrors Go writeJSON): status + application/json body.
+pub(crate) fn json(status: StatusCode, v: serde_json::Value) -> impl IntoResponse {
+    (status, [(header::CONTENT_TYPE, "application/json")], v.to_string()).into_response()
 }
 
 /// Truncated-second uptime like Go (`1m2s`, never sub-second noise).

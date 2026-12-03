@@ -83,12 +83,13 @@ macro_rules! frag {
 }
 
 frag!(HomeT, "home.html" { user: Option<DisplayUser> });
-frag!(RegisterT, "register.html" { err: String, csrf: String });
+frag!(RegisterT, "register.html" { csrf: String, email: String, email_err: String, password_err: String, top: String });
 frag!(AdminT, "admin.html" { users: Vec<AdminUser>, total_users: i64, queue_depth: i64 });
-frag!(LoginT, "login.html" { err: String, csrf: String });
-frag!(ForgotT, "forgot.html" { sent: bool, csrf: String });
-frag!(ResetT, "reset.html" { err: String, token: String, csrf: String });
+frag!(LoginT, "login.html" { csrf: String, email: String, email_err: String, password_err: String, top: String });
+frag!(ForgotT, "forgot.html" { sent: bool, csrf: String, email: String, email_err: String });
+frag!(ResetT, "reset.html" { csrf: String, token: String, password_err: String, top: String });
 frag!(VerifyT, "verify.html" { err: String, csrf: String });
+frag!(ErrorFragmentT, "error_fragment.html" { msg: String });
 
 #[derive(Template)]
 #[template(path = "error.html")]
@@ -114,7 +115,7 @@ pub struct TodoListT {
     pub items: Vec<TodoItem>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct TodoItem {
     pub id: i64,
     pub title: String,
@@ -150,7 +151,7 @@ pub struct NoteEditT {
     pub body: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct NoteItem {
     pub id: i64,
     pub title: String,

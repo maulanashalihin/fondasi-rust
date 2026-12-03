@@ -8,6 +8,7 @@ mod jobs;
 mod mail;
 mod middleware;
 mod templates;
+mod validate;
 
 use std::sync::Arc;
 

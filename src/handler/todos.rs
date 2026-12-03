@@ -9,7 +9,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use super::{AppState, Ctx};
+use super::{AppState, Ctx, json, wants_json};
 use crate::{db, templates};
 
 pub const PER_PAGE: i64 = 10;
@@ -45,12 +45,20 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
     .await
     .unwrap_or((vec![], 0));
     let is_empty = rows.is_empty();
-    let list = templates::s(templates::TodoListT { csrf: ctx.csrf.clone(), items: items_of(rows) });
+    let items = items_of(rows);
+    if s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers) {
+        return json(
+            StatusCode::OK,
+            serde_json::json!({"data": items, "page": page, "total_pages": total_pages(total), "total": total}),
+        )
+        .into_response();
+    }
+    let list = templates::s(templates::TodoListT { csrf: ctx.csrf.clone(), items });
     let body = templates::s(templates::TodosT { csrf: ctx.csrf.clone(), list, is_empty, page, total_pages: total_pages(total) });
     Html(templates::page(&templates::Ctx {
         title: "todos", desc: "Your todo list.", user: ctx.user.clone().map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin())),
         csrf: ctx.csrf.clone(), flash: ctx.flash,
-    }, body))
+    }, body)).into_response()
 }
 
 #[derive(Deserialize, Default)]
@@ -62,14 +70,32 @@ struct CreateForm {
 async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<CreateForm>) -> impl IntoResponse {
     let u = ctx.user.clone().unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
-    if f.title.is_empty() {
-        return (StatusCode::BAD_REQUEST, "title required").into_response();
+    let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
+    let errs = crate::validate::todo(&f.title);
+    if !errs.is_empty() {
+        let msg = crate::validate::get(&errs, "title").to_string();
+        if want_json {
+            return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg})).into_response();
+        }
+        // HTMX swaps only 2xx — return the fragment with 200, never a bare 4xx.
+        if is_hx {
+            return Html(templates::s(templates::ErrorFragmentT { msg })).into_response();
+        }
+        return (StatusCode::BAD_REQUEST, msg).into_response();
     }
     let title = f.title.clone();
     let pool = s.pool.clone();
-    let wrote = db::blocking(&pool, move |c| db::todos::create(c, u.id, &title)).await;
-    if wrote.is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "todo create failed").into_response();
+    let id = match db::blocking(&pool, move |c| db::todos::create(c, u.id, &title)).await {
+        Ok(id) => id,
+        Err(_) => {
+            if want_json {
+                return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "todo create failed"})).into_response();
+            }
+            return (StatusCode::INTERNAL_SERVER_ERROR, "todo create failed").into_response();
+        }
+    };
+    if want_json {
+        return json(StatusCode::CREATED, serde_json::json!({"data": {"id": id, "title": f.title}})).into_response();
     }
     if is_hx {
         let pool = s.pool.clone();
@@ -84,10 +110,16 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<C
 async fn toggle(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {
     let u = ctx.user.clone().unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
+    let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let pool = s.pool.clone();
-    let wrote = db::blocking(&pool, move |c| db::todos::toggle(c, id, u.id)).await;
-    if wrote.is_err() {
+    if db::blocking(&pool, move |c| db::todos::toggle(c, id, u.id)).await.is_err() {
+        if want_json {
+            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "todo toggle failed"})).into_response();
+        }
         return (StatusCode::INTERNAL_SERVER_ERROR, "todo toggle failed").into_response();
+    }
+    if want_json {
+        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "toggled": true}})).into_response();
     }
     if is_hx {
         let pool = s.pool.clone();
@@ -103,10 +135,16 @@ async fn toggle(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> imp
 async fn delete(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {
     let u = ctx.user.unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
+    let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let pool = s.pool.clone();
-    let wrote = db::blocking(&pool, move |c| db::todos::delete(c, id, u.id)).await;
-    if wrote.is_err() {
+    if db::blocking(&pool, move |c| db::todos::delete(c, id, u.id)).await.is_err() {
+        if want_json {
+            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "todo delete failed"})).into_response();
+        }
         return (StatusCode::INTERNAL_SERVER_ERROR, "todo delete failed").into_response();
+    }
+    if want_json {
+        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "deleted": true}})).into_response();
     }
     if is_hx {
         return StatusCode::OK.into_response();
@@ -164,6 +202,9 @@ mod tests {
         assert!(s == StatusCode::OK && b.contains("hx-item"), "{b}");
         let left: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM todos WHERE title='hx-item'").await;
         assert_eq!(left, 1);
+        // HTMX validation: swappable 200 fragment, never a bare 4xx
+        let (s, b) = t.hx_post("/todos", "title=").await;
+        assert!(s == StatusCode::OK && b.contains("title required") && b.contains("role=\"alert\""), "{b}");
     }
 
     #[tokio::test]
@@ -177,5 +218,27 @@ mod tests {
         assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/todos");
         let left: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM todos WHERE title='bye-item'").await;
         assert_eq!(left, 0);
+    }
+
+    #[tokio::test]
+    async fn json_api_list_and_mutations() {
+        let mut t = testsupport::T::login("json@t.id").await;
+        t.enable_json_api();
+        // HTML still renders without the Accept header
+        let (s, _, _) = t.post("/todos", "title=json-todo").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        // JSON list
+        let (s, b) = t.get_json("/todos").await;
+        assert_eq!(s, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["data"].as_array().unwrap().len(), 1);
+        assert_eq!(v["total"], 1);
+        // JSON create -> 201
+        let (s, b) = t.post_json("/todos", "title=j1").await;
+        assert_eq!(s, StatusCode::CREATED, "{b}");
+        assert!(b.contains("j1"), "{b}");
+        // JSON validation -> 422
+        let (s, b) = t.post_json("/todos", "title=").await;
+        assert!(s == StatusCode::UNPROCESSABLE_ENTITY && b.contains("title required"), "{s} {b}");
     }
 }

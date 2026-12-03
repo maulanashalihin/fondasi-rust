@@ -1,5 +1,6 @@
 use rusqlite::{Connection, params};
 
+#[derive(Clone)]
 pub struct NoteRow {
     pub id: i64,
     pub title: String,

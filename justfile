@@ -36,6 +36,9 @@ test:
 build:
     cargo build --release
 
+backup:
+    cargo run -q -p fondasi-backup
+
 css:
     cargo run -q -p fondasi-dev -- css
 

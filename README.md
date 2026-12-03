@@ -180,8 +180,10 @@ Stay safe:
 
 Everything below works out of the box and is covered by tests:
 
-- Auth: register / login / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`)
-- Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (case-insensitive `LIKE ... COLLATE NOCASE`, `%`/`_` escaped, edit page)
+- Auth: register / login (remember-me 90d) / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`) + per-field validation errors preserved across renders
+- Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (FTS5 prefix + `LIKE` fallback, edit page) + opt-in JSON API (`ENABLE_JSON_API` + `Accept: application/json`)
+- Session: DB + HttpOnly SameSite cookie; read-once flash messages; roles + `/admin` overview
+- Async mail queue (1s poller, poison-drop) + `just backup` snapshots (`VACUUM INTO` + gzip + prune, S3 hint, `litestream.example.yml` for replication)
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages
 - Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
 - Type-checked `askama` templates + shared layout, 404/500 pages

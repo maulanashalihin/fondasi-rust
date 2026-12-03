@@ -79,7 +79,10 @@ async fn register_page(req: Request) -> axum::response::Response {
         let h = HeaderMap::new();
         return redirect("/todos", h).into_response();
     }
-    page("register", "", &ctx, templates::s(templates::RegisterT { err: String::new(), csrf: ctx.csrf.clone() }))
+    page("register", "", &ctx, templates::s(templates::RegisterT {
+        csrf: ctx.csrf.clone(), email: String::new(),
+        email_err: String::new(), password_err: String::new(), top: String::new(),
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -98,8 +101,14 @@ async fn register_post(
     axum::Form(f): axum::Form<RegisterForm>,
 ) -> Resp {
     let mut headers = HeaderMap::new();
-    if f.email.is_empty() || f.password.len() < 8 {
-        let b = templates::s(templates::RegisterT { err: "email required + password min 8".into(), csrf: ctx.csrf.clone() });
+    let errs = crate::validate::register(&f.email, &f.password);
+    if !errs.is_empty() {
+        let b = templates::s(templates::RegisterT {
+            csrf: ctx.csrf.clone(), email: f.email.clone(),
+            email_err: crate::validate::get(&errs, "email").to_string(),
+            password_err: crate::validate::get(&errs, "password").to_string(),
+            top: String::new(),
+        });
         return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
     }
     let hash = match auth::password::hash(&f.password) {
@@ -115,7 +124,11 @@ async fn register_post(
     let uid = match created {
         Ok(id) => id,
         Err(_) => {
-            let b = templates::s(templates::RegisterT { err: "email already taken".into(), csrf: ctx.csrf.clone() });
+            let b = templates::s(templates::RegisterT {
+                csrf: ctx.csrf.clone(), email: f.email.clone(),
+                email_err: "email already taken".into(),
+                password_err: String::new(), top: String::new(),
+            });
             return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
         }
     };
@@ -161,7 +174,10 @@ async fn login_page(req: Request) -> axum::response::Response {
         let h = HeaderMap::new();
         return redirect("/todos", h).into_response();
     }
-    page("login", "", &ctx, templates::s(templates::LoginT { err: String::new(), csrf: ctx.csrf.clone() }))
+    page("login", "", &ctx, templates::s(templates::LoginT {
+        csrf: ctx.csrf.clone(), email: String::new(),
+        email_err: String::new(), password_err: String::new(), top: String::new(),
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -180,8 +196,22 @@ async fn login_post(
     axum::Form(f): axum::Form<LoginForm>,
 ) -> Resp {
     let mut headers = HeaderMap::new();
-    let fail = |c: &Ctx, msg: &str| {
-        let b = templates::s(templates::LoginT { err: msg.into(), csrf: ctx.csrf.clone() });
+    // Shape errors stay per-field; auth failures stay top-level (Go: TopError).
+    let shape = crate::validate::login_format(&f.email, &f.password);
+    if !shape.is_empty() {
+        let b = templates::s(templates::LoginT {
+            csrf: ctx.csrf.clone(), email: f.email.clone(),
+            email_err: crate::validate::get(&shape, "email").to_string(),
+            password_err: crate::validate::get(&shape, "password").to_string(),
+            top: String::new(),
+        });
+        return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "login", ""), b)));
+    }
+    let top = |c: &Ctx, msg: &str| {
+        let b = templates::s(templates::LoginT {
+            csrf: ctx.csrf.clone(), email: f.email.clone(),
+            email_err: String::new(), password_err: String::new(), top: msg.into(),
+        });
         (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(c, "login", ""), b)))
     };
     let pool = s.pool.clone();
@@ -192,10 +222,10 @@ async fn login_post(
     .await;
     let u = match row {
         Ok(Some(u)) if auth::password::verify(&u.password_hash, &f.password) => u,
-        _ => return fail(&ctx, "wrong email or password"),
+        _ => return top(&ctx, "wrong email or password"),
     };
     if s.cfg.require_email_verification && !u.verified {
-        return fail(&ctx, "please verify your email first — check your inbox (dev: see server log)");
+        return top(&ctx, "please verify your email first — check your inbox (dev: see server log)");
     }
     let (raw, hash_tok) = auth::token::new_token();
     // remember me: 90 days vs 24h session. Cookie expiry follows DB expiry.
@@ -227,7 +257,9 @@ async fn forgot_page(req: Request) -> axum::response::Response {
     if logged_in(&ctx) {
         return redirect("/todos", HeaderMap::new()).into_response();
     }
-    page("forgot", "", &ctx, templates::s(templates::ForgotT { sent: false, csrf: ctx.csrf.clone() }))
+    page("forgot", "", &ctx, templates::s(templates::ForgotT {
+        sent: false, csrf: ctx.csrf.clone(), email: String::new(), email_err: String::new(),
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -242,6 +274,12 @@ async fn forgot_post(
     axum::Form(f): axum::Form<ForgotForm>,
 ) -> Resp {
     let headers = HeaderMap::new();
+    if !crate::validate::required(&f.email) || !crate::validate::is_email(&f.email) {
+        let b = templates::s(templates::ForgotT {
+            sent: false, csrf: ctx.csrf.clone(), email: f.email.clone(), email_err: "email invalid".into(),
+        });
+        return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "forgot", ""), b)));
+    }
     let pool = s.pool.clone();
     let email = f.email.clone();
     if let Ok(Some(u)) = db::blocking(&pool, move |c| {
@@ -260,14 +298,18 @@ async fn forgot_post(
         let html = format!("<p>Click the link below to reset your password (valid for 1 hour):</p><p><a href=\"{link}\">{link}</a></p>");
         crate::jobs::send_mail(&s.pool, &s.mail, &f.email, "Reset your fondasi password", &html, &link).await;
     }
-    let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
+    let b = templates::s(templates::ForgotT {
+        sent: true, csrf: ctx.csrf.clone(), email: String::new(), email_err: String::new(),
+    });
     (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "forgot", ""), b)))
 }
 
 async fn reset_page(axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>, req: Request) -> axum::response::Response {
     let token = q.get("token").cloned().unwrap_or_default();
     let ctx = Ctx::from_request(&req);
-    page("reset", "", &ctx, templates::s(templates::ResetT { err: String::new(), token, csrf: ctx.csrf.clone() }))
+    page("reset", "", &ctx, templates::s(templates::ResetT {
+        csrf: ctx.csrf.clone(), token, password_err: String::new(), top: String::new(),
+    }))
 }
 
 #[derive(Deserialize, Default)]
@@ -284,13 +326,24 @@ async fn reset_post(
     axum::Form(f): axum::Form<ResetForm>,
 ) -> Resp {
     let mut headers = HeaderMap::new();
+    let shape = crate::validate::password_change(&f.token, &f.password);
+    if !shape.is_empty() {
+        // Token problems are top-level; password problems stay per-field.
+        let top = if !shape.contains_key("token") { "" } else { crate::validate::get(&shape, "token") };
+        let b = templates::s(templates::ResetT {
+            csrf: ctx.csrf.clone(), token: f.token.clone(),
+            password_err: crate::validate::get(&shape, "password").to_string(),
+            top: top.to_string(),
+        });
+        return (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(&ctx, "reset", ""), b)));
+    }
     let bad = |c: &Ctx, msg: &str| {
-        let b = templates::s(templates::ResetT { err: msg.into(), token: f.token.clone(), csrf: ctx.csrf.clone() });
+        let b = templates::s(templates::ResetT {
+            csrf: ctx.csrf.clone(), token: f.token.clone(),
+            password_err: String::new(), top: msg.into(),
+        });
         (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(c, "reset", ""), b)))
     };
-    if f.password.len() < 8 || f.token.is_empty() {
-        return bad(&ctx, "invalid token/password");
-    }
     let pool = s.pool.clone();
     let h = auth::token::hash_token(&f.token);
     let row = db::blocking(&pool, move |c| db::resets::get_reset(c, &h).map_err(|e| e.to_string())).await;
@@ -387,6 +440,12 @@ async fn verify_resend_post(
     if !s.cfg.require_email_verification {
         return redirect("/", headers);
     }
+    if !crate::validate::required(&f.email) || !crate::validate::is_email(&f.email) {
+        let b = templates::s(templates::ForgotT {
+            sent: false, csrf: ctx.csrf.clone(), email: f.email.clone(), email_err: "email invalid".into(),
+        });
+        return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "verify", ""), b)));
+    }
     let pool = s.pool.clone();
     let email = f.email.clone();
     if let Ok(Some(u)) = db::blocking(&pool, move |c| {
@@ -407,7 +466,9 @@ async fn verify_resend_post(
             crate::jobs::send_mail(&s.pool, &s.mail, &f.email, "Verify your fondasi account", &html, &link).await;
         }
     }
-    let b = templates::s(templates::ForgotT { sent: true, csrf: ctx.csrf.clone() });
+    let b = templates::s(templates::ForgotT {
+        sent: true, csrf: ctx.csrf.clone(), email: String::new(), email_err: String::new(),
+    });
     (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "verify", ""), b)))
 }
 
@@ -649,7 +710,7 @@ mod tests {
         let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=&password=password123")).await;
         assert!(s == StatusCode::OK && b.contains("email required"), "{b}");
         let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=v%40t.id&password=short")).await;
-        assert!(s == StatusCode::OK && b.contains("email required"), "{b}");
+        assert!(s == StatusCode::OK && b.contains("password min 8"), "{b}");
         let (s, _, _) =
             req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=dup%40t.id&password=password123")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
@@ -738,7 +799,7 @@ mod tests {
         .unwrap();
         let (s, _, b) =
             req(&app, "POST", "/reset", &mut Jar(HashMap::new()), Some(&format!("token={raw}&password=short"))).await;
-        assert!(s == StatusCode::OK && b.contains("invalid token/password"), "{b}");
+        assert!(s == StatusCode::OK && b.contains("password min 8"), "{b}");
     }
 
     #[tokio::test]

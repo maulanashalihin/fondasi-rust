@@ -21,6 +21,7 @@ src/jobs.rs        # async mail queue: enqueue_mail + send_mail (async w/ sync f
 src/auth/          # argon2 hash/verify, session + reset tokens (LOGIN_TTL 24h, REMEMBER_TTL 90d)
 src/cookies.rs     # cookie parsing helpers
 src/mail.rs        # drivers: log | smtp | resend | cloudflare
+src/validate.rs    # form shape: Errors map, Required/IsEmail/MinLen/MaxLen + Register/LoginFormat/PasswordChange/Todo/Note
 src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in dev
 src/templates.rs   # Ctx + askama template structs (one per page/partial)
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true)
@@ -30,7 +31,8 @@ web/assets/       # sources, edited: input.css + app.js (ESM ok, vendor via rela
 web/static/       # build outputs, committed: app.css (via `just css`) + app.js + theme.js (via `just js`) + favicon.svg + hashed copies + manifest.json (release-only, gitignored)
 web/templates/    # *.html: layout + pages + _list partials (askama, compiled)
 tools/new          # `fondasi-new` app scaffolder (install time only)
-tools/dev          # dev lifecycle manager (pure Rust, cross-platform)
+tools/dev          # dev lifecycle manager (background/status/logs/stop/reset/css/js, pure Rust, cross-platform)
+tools/backup       # `just backup`: VACUUM INTO snapshot + gzip + prune + S3 hint (see litestream.example.yml)
 justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cmd>
 ```
 
@@ -65,6 +67,7 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 
 - Every `method=POST` `<form>` MUST include `<input type="hidden" name="csrf_token" value="{{ csrf }}"/>` (prod rejects without it → 400). Bare `hx-post` buttons without a form must send the `x-csrf-token` header instead (the token is exposed via `<meta name="csrf-token">` in layout).
 - New pages build `templates::Ctx { title, desc, user, csrf, flash }` and render with `templates::page(&ctx, body)`; handlers get all of it from the `Ctx` extractor (`user`/`csrf`/`flash` + headers for cookies and TLS detection).
+- Validation lives in `src/validate.rs` (`Errors` map + `Required`/`IsEmail`/`MinLen`/`MaxLen` + `Register`/`LoginFormat`/`PasswordChange`/`Todo`/`Note`). Handlers validate shape first, then DB. Auth pages use per-field errors (`email_err`/`password_err` + `top`) so input is preserved and errors show inline with `aria-invalid` + `role=alert`. HTMX failures return 200 + `@ErrorFragment`-style fragment (`ErrorFragmentT`), never a bare 4xx (htmx ignores 4xx silently). With `ENABLE_JSON_API` + `Accept: application/json`, mutations return JSON (`422 {"error"}` on validation).
 - Read-once messages: `mw::flash::set_flash(&mut headers, "success"|"error"|"info", msg)` BEFORE redirect; rendered automatically by the flash block in layout. Never pass messages via query params.
 - Never call rusqlite directly on an async worker (it stalls the reactor) — always go through `db::blocking(&pool, |c| ...)`.
 - Router has two groups (`handler::router()`): `machine` (`/healthz`, `/static`, `/.well-known/*` — no HTML, minimal security headers, NO flash/session/CSRF) vs `html` (everything else, full stack). New HTML pages go in `html`; only add to `machine` what renders no HTML and needs no session.

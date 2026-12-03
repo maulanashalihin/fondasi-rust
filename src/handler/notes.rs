@@ -9,7 +9,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use super::{AppState, Ctx};
+use super::{AppState, Ctx, json, wants_json};
 use crate::{db, templates};
 
 pub const PER_PAGE: i64 = 10;
@@ -78,17 +78,24 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
         .await
         .unwrap_or_default()
     };
-    let list = list_html(rows, &query, &ctx.csrf);
+    let list = list_html(rows.clone(), &query, &ctx.csrf);
     // htmx live search (hx-get on the form + hx-push-url): swap only #list.
     // Direct visits and no-JS submits get the full page below.
     if ctx.headers.contains_key("hx-request") {
-        return Html(list);
+        return Html(list).into_response();
+    }
+    if s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers) {
+        return json(
+            StatusCode::OK,
+            serde_json::json!({"data": items_of(rows), "q": query, "page": page, "total_pages": total_pages(total), "total": total}),
+        )
+        .into_response();
     }
     let body = templates::s(templates::NotesT {
         csrf: ctx.csrf.clone(), q: query.clone(), list,
         page, total_pages: total_pages(total), base: base(&query),
     });
-    Html(render_page(&ctx, body))
+    Html(render_page(&ctx, body)).into_response()
 }
 
 fn list_html(rows: Vec<db::notes::NoteRow>, q: &str, csrf: &str) -> String {
@@ -106,14 +113,36 @@ fn render_page(ctx: &Ctx, body: String) -> String {
 async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<NoteForm>) -> impl IntoResponse {
     let u = ctx.user.clone().unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
-    if f.title.is_empty() {
-        return (StatusCode::BAD_REQUEST, "title required").into_response();
+    let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
+    let errs = crate::validate::note(&f.title, &f.body);
+    if !errs.is_empty() {
+        let msg = crate::validate::get(&errs, "title");
+        let msg = if msg.is_empty() { crate::validate::get(&errs, "body") } else { msg }.to_string();
+        if want_json {
+            return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg})).into_response();
+        }
+        if is_hx {
+            return Html(templates::s(templates::ErrorFragmentT { msg })).into_response();
+        }
+        return (StatusCode::BAD_REQUEST, msg).into_response();
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
-    let wrote = db::blocking(&pool, move |c| db::notes::create(c, u.id, &title, &body)).await;
-    if wrote.is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "note create failed").into_response();
+    let id = match db::blocking(&pool, move |c| db::notes::create(c, u.id, &title, &body)).await {
+        Ok(id) => id,
+        Err(_) => {
+            if want_json {
+                return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note create failed"})).into_response();
+            }
+            return (StatusCode::INTERNAL_SERVER_ERROR, "note create failed").into_response();
+        }
+    };
+    if want_json {
+        return json(
+            StatusCode::CREATED,
+            serde_json::json!({"data": {"id": id, "title": f.title, "body": f.body}}),
+        )
+        .into_response();
     }
     if is_hx {
         let pool = s.pool.clone();
@@ -139,14 +168,26 @@ async fn edit_page(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> 
 
 async fn update(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>, axum::Form(f): axum::Form<NoteForm>) -> impl IntoResponse {
     let u = ctx.user.unwrap();
-    if f.title.is_empty() {
-        return (StatusCode::BAD_REQUEST, "title required").into_response();
+    let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
+    let errs = crate::validate::note(&f.title, &f.body);
+    if !errs.is_empty() {
+        let msg = crate::validate::get(&errs, "title");
+        let msg = if msg.is_empty() { crate::validate::get(&errs, "body") } else { msg }.to_string();
+        if want_json {
+            return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg})).into_response();
+        }
+        return (StatusCode::BAD_REQUEST, msg).into_response();
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
-    let wrote = db::blocking(&pool, move |c| db::notes::update(c, id, u.id, &title, &body)).await;
-    if wrote.is_err() {
+    if db::blocking(&pool, move |c| db::notes::update(c, id, u.id, &title, &body)).await.is_err() {
+        if want_json {
+            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note update failed"})).into_response();
+        }
         return (StatusCode::INTERNAL_SERVER_ERROR, "note update failed").into_response();
+    }
+    if want_json {
+        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "updated": true}})).into_response();
     }
     let mut h = HeaderMap::new();
     h.insert(header::LOCATION, "/notes".parse().unwrap());
@@ -156,10 +197,16 @@ async fn update(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>, axum::
 async fn delete(State(s): State<AppState>, ctx: Ctx, axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>, Path(id): Path<i64>) -> impl IntoResponse {
     let u = ctx.user.unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
+    let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let pool = s.pool.clone();
-    let wrote = db::blocking(&pool, move |c| db::notes::delete(c, id, u.id)).await;
-    if wrote.is_err() {
+    if db::blocking(&pool, move |c| db::notes::delete(c, id, u.id)).await.is_err() {
+        if want_json {
+            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note delete failed"})).into_response();
+        }
         return (StatusCode::INTERNAL_SERVER_ERROR, "note delete failed").into_response();
+    }
+    if want_json {
+        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "deleted": true}})).into_response();
     }
     if is_hx {
         return StatusCode::OK.into_response();
@@ -221,6 +268,9 @@ mod tests {
         // HTMX live search: partial only (no layout), with match / no-match
         let (s, b) = t.hx_get("/notes?q=groceries").await;
         assert!(s == StatusCode::OK && b.contains("buy coffee") && !b.contains("<html"), "{b}");
+        // HTMX validation: swappable 200 fragment, never a bare 4xx
+        let (s, b) = t.hx_post("/notes", "title=").await;
+        assert!(s == StatusCode::OK && b.contains("title required") && b.contains("role=\"alert\""), "{b}");
         let (s, b) = t.hx_get("/notes?q=zzz-no-such-note").await;
         assert!(s == StatusCode::OK && b.contains("No notes match your search"), "{b}");
         let (s, b) = t.hx_get("/notes").await;
@@ -264,5 +314,29 @@ mod tests {
         let (s, h, _) = t.post(&format!("/notes/{id}/delete"), "").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/notes");
+    }
+
+    #[tokio::test]
+    async fn json_api_mutations() {
+        let mut t = testsupport::T::login("jm@t.id").await;
+        t.enable_json_api();
+        // JSON note create -> 201
+        let (s, b) = t.post_json("/notes", "title=n1&body=b").await;
+        assert!(s == StatusCode::CREATED && b.contains("n1"), "{s} {b}");
+        // JSON validation -> 422
+        let (s, b) = t.post_json("/notes", "title=").await;
+        assert!(s == StatusCode::UNPROCESSABLE_ENTITY && b.contains("title required"), "{s} {b}");
+        // JSON list carries the query echo
+        let (s, b) = t.get_json("/notes?q=n1").await;
+        assert_eq!(s, StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["q"], "n1");
+        assert_eq!(v["data"].as_array().unwrap().len(), 1);
+        // JSON update + delete
+        let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='n1'").await;
+        let (s, b) = t.post_json(&format!("/notes/{id}"), "title=n2&body=b").await;
+        assert!(s == StatusCode::OK && b.contains("updated"), "{s} {b}");
+        let (s, b) = t.post_json(&format!("/notes/{id}/delete"), "").await;
+        assert!(s == StatusCode::OK && b.contains("deleted"), "{s} {b}");
     }
 }

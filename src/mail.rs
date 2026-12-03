@@ -145,6 +145,7 @@ mod tests {
             require_email_verification: true,
             access_log: crate::config::AccessLogMode::On,
             slow_query_ms: 0,
+            enable_json_api: false,
             log_level: "info".into(),
             trust_proxy: false,
         }

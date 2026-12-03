@@ -1,0 +1,24 @@
+# Litestream replication (opt-in): continuous SQLite -> S3/R2 with
+# lower disk usage than daily `just backup` snapshots.
+# Install: https://litestream.io/installs/
+#
+# Usage:
+#   litestream replicate -config litestream.example.yml
+# Or copy the relevant section into /etc/litestream.yml on your server.
+#
+# This file is an example only — copy and fill S3_* then run litestream
+# alongside fondasi-rust.
+
+dbs:
+  - path: ./data/app.db
+    replicas:
+      # Primary: S3 or R2 (same API). Fill via env or replace inline.
+      - url: s3://fondasi-backups/app.db
+        endpoint: ${S3_ENDPOINT}
+        access-key-id: ${S3_ACCESS_KEY}
+        secret-access-key: ${S3_SECRET_KEY}
+        # R2 example: https://<account>.r2.cloudflarestorage.com
+        # region: auto
+        sync-interval: 10s
+        retention: 72h
+        retention-check-interval: 1h

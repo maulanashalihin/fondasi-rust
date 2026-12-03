@@ -1,9 +1,13 @@
 <h1 class="text-2xl font-bold tracking-tight dark:text-white">register</h1>
-{% if err != "" %}<p class="mt-2 rounded-lg border border-red-300 bg-red-50 text-red-800 p-3 dark:border-red-800 dark:bg-red-950 dark:text-red-200">{{ err }}</p>{% endif %}
+{% if top != "" %}<p class="mt-2 text-red-600 dark:text-red-400" role="alert">{{ top }}</p>{% endif %}
 <form method="POST" action="/register" class="mt-4 flex flex-col gap-2 max-w-sm">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"/>
-<label class="text-sm dark:text-gray-200">email<input class="rounded-lg border border-gray-300 bg-white p-2 w-full text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="email" type="email" required/></label>
-<label class="text-sm dark:text-gray-200">password (min 8)<input class="rounded-lg border border-gray-300 bg-white p-2 w-full text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="password" type="password" required/></label>
+<label class="flex flex-col gap-1 text-sm dark:text-gray-200"><span class="font-medium">email</span>
+{% if email_err != "" %}<input aria-invalid="true" class="rounded-lg border border-red-500 bg-white p-2 w-full text-base min-h-[44px] focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/20" name="email" type="email" placeholder="you@example.com" value="{{ email }}" required/><span class="text-sm text-red-600 dark:text-red-400" role="alert">{{ email_err }}</span>
+{% else %}<input class="rounded-lg border border-gray-300 bg-white p-2 w-full text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="email" type="email" placeholder="you@example.com" value="{{ email }}" required/>{% endif %}</label>
+<label class="flex flex-col gap-1 text-sm dark:text-gray-200"><span class="font-medium">password (min 8)</span>
+{% if password_err != "" %}<input aria-invalid="true" class="rounded-lg border border-red-500 bg-white p-2 w-full text-base min-h-[44px] focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/20" name="password" type="password" placeholder="••••••••" required/><span class="text-sm text-red-600 dark:text-red-400" role="alert">{{ password_err }}</span>
+{% else %}<input class="rounded-lg border border-gray-300 bg-white p-2 w-full text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="password" type="password" placeholder="••••••••" required/>{% endif %}</label>
 <label class="text-sm dark:text-gray-200">display name<input class="rounded-lg border border-gray-300 bg-white p-2 w-full text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="name" maxlength="60" placeholder="optional"/></label>
 <button class="rounded-lg bg-black text-white p-2 min-h-[44px] dark:bg-white dark:text-black">sign up</button>
 </form>

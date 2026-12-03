@@ -48,13 +48,16 @@ impl T {
         s.parse().ok()
     }
 
-    async fn call(&mut self, method: &str, uri: &str, form: Option<&str>, hx: bool) -> (StatusCode, HeaderMap, String) {
+    async fn call(&mut self, method: &str, uri: &str, form: Option<&str>, hx: bool, accept_json: bool) -> (StatusCode, HeaderMap, String) {
         let mut b = Request::builder().uri(uri).method(method);
         if let Some(h) = self.jar_header() {
             b = b.header(header::COOKIE, h);
         }
         if hx {
             b = b.header("hx-request", "true");
+        }
+        if accept_json {
+            b = b.header(header::ACCEPT, "application/json");
         }
         let body = if let Some(f) = form {
             b = b.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
@@ -71,26 +74,45 @@ impl T {
     }
 
     pub async fn get(&mut self, uri: &str) -> (StatusCode, String) {
-        let (s, _, b) = self.call("GET", uri, None, false).await;
+        let (s, _, b) = self.call("GET", uri, None, false, false).await;
         (s, b)
     }
 
     pub async fn get_full(&mut self, uri: &str) -> (StatusCode, HeaderMap, String) {
-        self.call("GET", uri, None, false).await
+        self.call("GET", uri, None, false, false).await
     }
 
     pub async fn post(&mut self, uri: &str, form: &str) -> (StatusCode, HeaderMap, String) {
-        self.call("POST", uri, Some(form), false).await
+        self.call("POST", uri, Some(form), false, false).await
     }
 
     pub async fn hx_post(&mut self, uri: &str, form: &str) -> (StatusCode, String) {
-        let (s, _, b) = self.call("POST", uri, Some(form), true).await;
+        let (s, _, b) = self.call("POST", uri, Some(form), true, false).await;
         (s, b)
     }
 
     pub async fn hx_get(&mut self, uri: &str) -> (StatusCode, String) {
-        let (s, _, b) = self.call("GET", uri, None, true).await;
+        let (s, _, b) = self.call("GET", uri, None, true, false).await;
         (s, b)
+    }
+
+    pub async fn get_json(&mut self, uri: &str) -> (StatusCode, String) {
+        let (s, _, b) = self.call("GET", uri, None, false, true).await;
+        (s, b)
+    }
+
+    pub async fn post_json(&mut self, uri: &str, form: &str) -> (StatusCode, String) {
+        let (s, _, b) = self.call("POST", uri, Some(form), false, true).await;
+        (s, b)
+    }
+
+    /// Opt into ENABLE_JSON_API for this test (rebuilds the router on the new cfg).
+    pub fn enable_json_api(&mut self) {
+        self.state.cfg = std::sync::Arc::new(crate::config::Config {
+            enable_json_api: true,
+            ..(*self.state.cfg).clone()
+        });
+        self.app = super::router(self.state.clone());
     }
 
     /// Register + verify + login (mirror loginTestUser).

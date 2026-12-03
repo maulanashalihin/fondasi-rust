@@ -44,6 +44,10 @@ pub struct Config {
     /// `SLOW_QUERY_MS=100` is a sane prod default; dev stays quiet.
     /// All DB access funnels through `db::blocking()`, which does the timing.
     pub slow_query_ms: i64,
+    /// Serve JSON when `Accept: application/json` on list pages
+    /// (todos/notes). Same handlers, no extra routes.
+    /// `ENABLE_JSON_API=true` opts in (default off: HTML-first starter).
+    pub enable_json_api: bool,
     /// Tracing verbosity (`error|warn|info|debug|trace`, full EnvFilter
     /// directives allowed, e.g. `fondasi_rust=debug`). `RUST_LOG`, when set,
     /// overrides this — same contract the Go port will read as `LOG_LEVEL`.
@@ -92,6 +96,7 @@ impl Config {
                 _ => AccessLogMode::On,
             },
             slow_query_ms: get_int("SLOW_QUERY_MS", 0),
+            enable_json_api: get_bool("ENABLE_JSON_API", false),
             log_level: get("LOG_LEVEL", "info"),
             trust_proxy: get_bool("TRUST_PROXY", false),
         }
@@ -262,6 +267,7 @@ mod tests {
             require_email_verification: true,
             access_log: AccessLogMode::On,
             slow_query_ms: 0,
+            enable_json_api: false,
             log_level: "info".into(),
             trust_proxy: false,
         }
@@ -303,7 +309,7 @@ mod tests {
     #[test]
     fn load_reads_env_and_defaults() {
         let _guard = lock();
-        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION", "ACCESS_LOG", "LOG_LEVEL", "TRUST_PROXY"];
+        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION", "ACCESS_LOG", "LOG_LEVEL", "TRUST_PROXY", "SLOW_QUERY_MS", "ENABLE_JSON_API"];
         let prev: Vec<(String, Option<String>)> =
             keys.iter().map(|k| (k.to_string(), saved(k))).collect();
         env::set_var("PORT", "9999");
@@ -315,6 +321,8 @@ mod tests {
         env::set_var("ACCESS_LOG", "false");
         env::set_var("LOG_LEVEL", "warn");
         env::set_var("TRUST_PROXY", "true");
+        env::set_var("SLOW_QUERY_MS", "50");
+        env::set_var("ENABLE_JSON_API", "true");
         let cfg = Config::load();
         assert_eq!(cfg.port, "9999");
         assert_eq!(cfg.db_path, "/tmp/x.db");
@@ -325,16 +333,22 @@ mod tests {
         assert_eq!(cfg.access_log, AccessLogMode::Off);
         assert_eq!(cfg.log_level, "warn");
         assert!(cfg.trust_proxy);
+        assert_eq!(cfg.slow_query_ms, 50);
+        assert!(cfg.enable_json_api);
         // Empty values fall back to defaults.
         env::set_var("PORT", "");
         env::remove_var("REQUIRE_EMAIL_VERIFICATION");
         env::remove_var("ACCESS_LOG");
         env::remove_var("LOG_LEVEL");
+        env::remove_var("SLOW_QUERY_MS");
+        env::remove_var("ENABLE_JSON_API");
         let cfg = Config::load();
         assert_eq!(cfg.port, "8081");
         assert!(cfg.require_email_verification);
         assert_eq!(cfg.access_log, AccessLogMode::On);
         assert_eq!(cfg.log_level, "info");
+        assert_eq!(cfg.slow_query_ms, 0);
+        assert!(!cfg.enable_json_api);
         for (k, v) in prev {
             restore(&k, v);
         }
