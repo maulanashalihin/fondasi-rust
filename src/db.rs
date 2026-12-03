@@ -41,12 +41,19 @@ pub fn open(path: &str) -> Pool {
     )
 }
 
-/// Ordered schema migrations. Files stay `V{n}__{name}.sql`; each new
-/// migration appends one `M::up(include_str!(...))` entry here.
+/// Ordered schema migrations, one table per file (mirrors fondasi Go:
+/// `migrations/0000N_name.sql`). Each new migration appends one
+/// `M::up(include_str!(...))` entry here — never edit a shipped file.
+/// Squashed once from V1__init + V2__user_name, so dev DBs created before
+/// the squash (user_version <= 2) are incompatible — wipe with `just dev-reset`.
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
     Migrations::new(vec![
-        M::up(include_str!("../migrations/V1__init.sql")),
-        M::up(include_str!("../migrations/V2__user_name.sql")),
+        M::up(include_str!("../migrations/00001_users.sql")).down("DROP TABLE users;"),
+        M::up(include_str!("../migrations/00002_sessions.sql")).down("DROP TABLE sessions;"),
+        M::up(include_str!("../migrations/00003_resets.sql")).down("DROP TABLE password_resets;"),
+        M::up(include_str!("../migrations/00004_verifications.sql")).down("DROP TABLE email_verifications;"),
+        M::up(include_str!("../migrations/00005_todos.sql")).down("DROP TABLE todos;"),
+        M::up(include_str!("../migrations/00006_notes.sql")).down("DROP TABLE notes;"),
     ])
 });
 

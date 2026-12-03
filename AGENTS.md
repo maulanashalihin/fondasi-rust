@@ -6,7 +6,7 @@ Guidelines for AI coding agents working on this repository.
 
 - **Rust 1.85** — axum 0.8 router, rusqlite (bundled, no system libs) + r2d2 pool (10).
 - **askama + HTMX + Alpine.js** — type-checked server templates, hypermedia partials, tiny client interactivity.
-- **rusqlite_migration** — migrations in `migrations/` (`V1__init.sql` style, `M::up(include_str!(...))` per file in `src/db.rs`), embedded in the binary (no codegen, no `make gen` step).
+- **rusqlite_migration** — migrations in `migrations/` (`00001_users.sql` style, one table per file, `M::up(include_str!(...))` per file in `src/db.rs`), embedded in the binary (no codegen, no `make gen` step).
 - **argon2** (RustCrypto, same PHC as Go: `$argon2id$v=19$m=65536,t=3,p=1`); DB sessions + HttpOnly cookies.
 - **dulak pattern, NOT sqlc**: `src/db/<domain>.rs` holds ONE typed function per query over raw SQL. New query = new function + test in the same file.
 
@@ -24,7 +24,7 @@ src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in de
 src/templates.rs   # Ctx + askama template structs (one per page/partial)
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true)
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
-migrations/        # rusqlite_migration: V{n}__{name}.sql, one M::up entry per file in src/db.rs
+migrations/        # rusqlite_migration: 00001_name.sql, one table per file, one M::up entry per file in src/db.rs
 web/assets/       # input.css (+ future sources that need a build step)
 web/static/       # served files: app.css (built, committed), app.js + favicon.svg (plain sources, committed) + hashed copies + manifest.json (release-only, gitignored)
 web/templates/    # *.html: layout + pages + _list partials (askama, compiled)
@@ -95,12 +95,12 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 
 Same 6 steps every time. Example: CRUD posts.
 
-1. **DB**: `migrations/V2__posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL). NEVER edit a shipped migration (`V1__init.sql` is immutable once deployed) — always add a new `V{n}__{name}.sql`, e.g. adding a column:
+1. **DB**: `migrations/00007_posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL). NEVER edit a shipped migration (`00001_users.sql` is immutable once deployed) — always add a new `0000N_name.sql`, e.g. adding a column:
    ```sql
-   -- migrations/V2__todo_due_date.sql
+   -- migrations/00007_todo_due_date.sql
    ALTER TABLE todos ADD COLUMN due_date TEXT NOT NULL DEFAULT '';
    ```
-   then append `M::up(include_str!("../migrations/V2__todo_due_date.sql"))` to `Migrations::new` in `src/db.rs`. SQLite `ALTER TABLE` is limited (no DROP COLUMN on old versions, no IF NOT EXISTS for ADD COLUMN) — one statement per file keeps failures obvious.
+   then append `M::up(include_str!("../migrations/00007_todo_due_date.sql"))` to `Migrations::new` in `src/db.rs`. SQLite `ALTER TABLE` is limited (no DROP COLUMN on old versions, no IF NOT EXISTS for ADD COLUMN) — one statement per file keeps failures obvious.
 2. **Handlers**: `src/handler/posts.rs` — handler fns ONLY (take `State<AppState>` + `Ctx`, use `db::blocking`), no route registration.
 3. **Routes**: merge ~5 lines inline in `handler::router()` (the single registry — never create per-file registration, never register elsewhere). One URL namespace per file; wrap private pages with the `require_auth` layer.
 4. **Templates**: `templates/posts.html` (+ `templates/posts_list.html` partial for HTMX swaps). New pages use `templates::Ctx` + `page()`; every POST form gets the hidden `csrf_token` input.
