@@ -131,19 +131,15 @@ Rules:
   A dark floating card in a light airy shell is a violation, not a feature —
   adapt the pattern to the shell, never the other way around.
 
-### Match the shell, then stop
+### Follow the template's design language
 
-The shell layout (`web/templates/layout.html`) IS the design system: light,
-clean, subtle borders, black buttons. Every new visual must look like it
-already lived there. Concretely:
+The initial shell layout defines the language. New work must speak it:
 
-- **When in doubt, do less.** A plain red line beats a decorated box; no
-  dismiss button beats a decorative one. If it feels dated, remove chrome
-  before adding any.
-- **One language per context.** Floating = dark card. In-flow = light text
-  and subtle surfaces. Never mix them.
-- **Prove it in the browser.** Light + dark + 360px, real browser, before
-  done. Diffs and single screenshots don't count.
+- If the current default is already consistent with it, keep it. Don't
+  redesign for its own sake.
+- Only exception: the user brings a new layout template — then follow
+  that template instead.
+- Prove it in the browser (light + dark + 360px) before calling it done.
 
 ## UX bar (must feel like a React app)
 
