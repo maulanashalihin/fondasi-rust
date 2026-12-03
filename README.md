@@ -66,6 +66,10 @@ fondasi-new my-app
 cd my-app && just dev   # → http://localhost:8081
 ```
 
+Pinned to a release tag on purpose: scaffolding must never break on a
+random `main` commit. Bleeding edge (no stability promise): drop
+`--tag v0.1.0`. New releases bump the tag here (see releases).
+
 **Option B — GitHub template:** click **Use this template**, clone your
 copy, then:
 
