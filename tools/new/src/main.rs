@@ -138,10 +138,10 @@ fn rename_crate(root: &Path, new_name: &str) {
     let manifest = root.join("Cargo.toml");
     if let Ok(bytes) = fs::read(&manifest) {
         if let Ok(mut text) = String::from_utf8(bytes) {
-            text = text.replace(
-                "members = [\"tools/new\", \"tools/dev\"]",
-                "members = [\"tools/dev\"]",
-            );
+            // drop only the installer member; keep the rest (e.g. tools/backup)
+            // regardless of member order or count (exact whole-line match
+            // silently stopped working once tools/backup joined members).
+            text = text.replace("\"tools/new\", ", "");
             let _ = fs::write(&manifest, text);
         }
     }
@@ -363,6 +363,26 @@ mod tests {
         let out = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
         assert!(out.contains("name = \"my-app\""));
         assert!(out.contains("members = [\"tools/dev\"]"));
+        assert!(!out.contains("tools/new"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_drops_installer_member_with_three_members() {
+        // regression: exact whole-line match silently broke when
+        // tools/backup joined members (Batch C) — scaffold kept a
+        // stripped member and failed to load the manifest.
+        let dir = std::env::temp_dir().join(format!("fondasi-new-ws3-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"fondasi-rust\"\n\n[workspace]\nmembers = [\"tools/new\", \"tools/dev\", \"tools/backup\"]\n",
+        )
+        .unwrap();
+        rename_crate(&dir, "my-app");
+        let out = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(out.contains("members = [\"tools/dev\", \"tools/backup\"]"));
         assert!(!out.contains("tools/new"));
         let _ = fs::remove_dir_all(&dir);
     }
