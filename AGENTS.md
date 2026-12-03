@@ -99,6 +99,21 @@ Same 6 steps every time. Example: CRUD posts.
 5. **Tests**: `src/handler/` test using `testsupport::T` (`T::login` → act → assert DB + response, see `todos_ops`).
 6. **Verify**: `cargo clippy --workspace --all-targets --tests -- -D warnings`, `cargo test --workspace`, manual check on dev server (auto-reloads — just wait 2-3s and refresh).
 
+## UI definition of done (no "asal jadi")
+
+- Every interactive element MUST be clicked/toggled in a real browser
+  (mobile 360px + desktop) before the work is called done — dropdowns,
+  toggles, deletes, pagination, validation messages. Snapshots don't count.
+- Console MUST be zero-error (`playwright-cli console`). A blocked CDN
+  (wrong SRI, CSP) silently kills all JS behavior — this is how a dead
+  dropdown shipped.
+- Every control needs visible verified states: default, hover, focus
+  (`focus-visible` ring), active/pressed, disabled, and empty. Screenshot
+  the states, don't assume.
+- Core flows (register/login/logout) MUST work with JS disabled.
+  Enhanced flows (htmx swaps) MUST fail safe: no dead buttons, no
+  invisible content when JS/CDN fails (`x-cloak` for Alpine-gated UI).
+
 ## File splitting rules
 
 - `src/handler/`: one file per domain (`auth.rs`, `todos.rs`, `notes.rs`, `errors.rs`). Split past ±500 lines of non-test code — tests stay colocated in the same file (idiomatic Rust); all auth flows live in `auth.rs` as one unit, don't split by flow.
