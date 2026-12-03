@@ -1,11 +1,12 @@
-/target/
-.env
-data/
-.fondasi/
-.DS_Store
-static/manifest.json
-static/*.*.*
-!static/app.css
-lcov.info
 
+!static/app.css
+.DS_Store
+.env
+.fondasi/
 .tools/
+/target/
+data/
+deploy.env
+lcov.info
+static/*.*.*
+static/manifest.json
