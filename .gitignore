@@ -9,4 +9,5 @@ data/
 deploy.env
 lcov.info
 web/static/*.*.*
-web/static/manifest.json.playwright-cli/
+web/static/manifest.json
+.playwright-cli/
