@@ -61,7 +61,7 @@ in year two.
 **Option A — installer (recommended):**
 
 ```sh
-cargo install --git https://github.com/maulanashalihin/fondasi-rust fondasi-new
+cargo install --git https://github.com/maulanashalihin/fondasi-rust --tag v0.1.0 fondasi-new
 fondasi-new my-app
 cd my-app && just dev   # → http://localhost:8081
 ```
@@ -174,8 +174,8 @@ Stay safe:
 
 Everything below works out of the box and is covered by tests:
 
-- Auth: register / login / logout / forgot / reset (SHA256 token, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`)
-- Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (`instr`-based search, edit page)
+- Auth: register / login / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`)
+- Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (case-insensitive `LIKE ... COLLATE NOCASE`, `%`/`_` escaped, edit page)
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages
 - Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
 - Type-checked `askama` templates + shared layout, 404/500 pages
@@ -328,8 +328,8 @@ over SSH:
 
 | target | first deploy | routine update |
 |---|---|---|
-| bare VPS (systemd) | `prompts/deploy-systemd.txt` | `prompts/update-systemd.txt` |
-| single container | `prompts/deploy-docker.txt` | `prompts/update-docker.txt` |
+| bare VPS (systemd, primary) | `prompts/deploy-systemd.txt` | `prompts/update-systemd.txt` |
+| single container (secondary) | `prompts/deploy-docker.txt` | `prompts/update-docker.txt` |
 | HTTPS afterwards | Cloudflare or Caddy in front | — |
 
 You need: a VPS with SSH access, this repo pushed to GitHub, and

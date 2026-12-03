@@ -20,17 +20,34 @@ pub fn count(conn: &Connection, user_id: i64) -> rusqlite::Result<i64> {
     conn.query_row("SELECT COUNT(*) FROM notes WHERE user_id=?", params![user_id], |r| r.get(0))
 }
 
-/// Literal substring match (instr, not LIKE — % and _ are safe). Mirrors fondasi Go.
+/// Case-insensitive substring match. LIKE (not instr — instr is
+/// case-sensitive, so "todo" would miss "Todo"). `%`, `_` and `\` in the
+/// query are escaped so they stay literal, with `\` as ESCAPE.
+fn like_pattern(q: &str) -> String {
+    let mut out = String::with_capacity(q.len() + 2);
+    out.push('%');
+    for c in q.chars() {
+        if c == '%' || c == '_' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
 pub fn search_page(conn: &Connection, user_id: i64, q: &str, limit: i64, offset: i64) -> rusqlite::Result<Vec<NoteRow>> {
-    let mut stmt = conn.prepare("SELECT id, title, body FROM notes WHERE user_id=? AND (instr(title, ?)>0 OR instr(body, ?)>0) ORDER BY id DESC LIMIT ? OFFSET ?")?;
-    let rows: rusqlite::Result<Vec<NoteRow>> = stmt.query_map(params![user_id, q, q, limit, offset], map_row)?.collect();
+    let pat = like_pattern(q);
+    let mut stmt = conn.prepare("SELECT id, title, body FROM notes WHERE user_id=? AND (title LIKE ? ESCAPE '\\' COLLATE NOCASE OR body LIKE ? ESCAPE '\\' COLLATE NOCASE) ORDER BY id DESC LIMIT ? OFFSET ?")?;
+    let rows: rusqlite::Result<Vec<NoteRow>> = stmt.query_map(params![user_id, pat, pat, limit, offset], map_row)?.collect();
     rows
 }
 
 pub fn count_search(conn: &Connection, user_id: i64, q: &str) -> rusqlite::Result<i64> {
+    let pat = like_pattern(q);
     conn.query_row(
-        "SELECT COUNT(*) FROM notes WHERE user_id=? AND (instr(title, ?)>0 OR instr(body, ?)>0)",
-        params![user_id, q, q],
+        "SELECT COUNT(*) FROM notes WHERE user_id=? AND (title LIKE ? ESCAPE '\\' COLLATE NOCASE OR body LIKE ? ESCAPE '\\' COLLATE NOCASE)",
+        params![user_id, pat, pat],
         |r| r.get(0),
     )
 }
@@ -74,5 +91,20 @@ mod tests {
         assert_eq!(super::get(&c, id, uid).unwrap().unwrap().title, "big groceries");
         super::delete(&c, id, uid).unwrap();
         assert_eq!(super::count(&c, uid).unwrap(), 1);
+    }
+
+    #[test]
+    fn search_is_case_insensitive_and_literal() {
+        let (_pool, c) = test_pool();
+        let uid = crate::db::users::create(&c, "s@t.id", "h").unwrap();
+        super::create(&c, uid, "Buy Groceries", "100% organic_milk").unwrap();
+        // case-insensitive: lowercase query finds mixed-case title
+        assert_eq!(super::search_page(&c, uid, "groceries", 10, 0).unwrap().len(), 1);
+        assert_eq!(super::search_page(&c, uid, "GROCERIES", 10, 0).unwrap().len(), 1);
+        // LIKE metachars stay literal: % and _ match themselves, not wildcards
+        assert_eq!(super::search_page(&c, uid, "100%", 10, 0).unwrap().len(), 1);
+        assert_eq!(super::search_page(&c, uid, "organic_milk", 10, 0).unwrap().len(), 1);
+        assert_eq!(super::search_page(&c, uid, "organicXmilk", 10, 0).unwrap().len(), 0);
+        assert_eq!(super::count_search(&c, uid, "BUY").unwrap(), 1);
     }
 }

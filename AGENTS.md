@@ -85,7 +85,12 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 
 Same 6 steps every time. Example: CRUD posts.
 
-1. **DB**: `migrations/V2__posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL).
+1. **DB**: `migrations/V2__posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL). NEVER edit a shipped migration (`V1__init.sql` is immutable once deployed) — always add a new `V{n}__{name}.sql`, e.g. adding a column:
+   ```sql
+   -- migrations/V2__todo_due_date.sql
+   ALTER TABLE todos ADD COLUMN due_date TEXT NOT NULL DEFAULT '';
+   ```
+   then append `M::up(include_str!("../migrations/V2__todo_due_date.sql"))` to `Migrations::new` in `src/db.rs`. SQLite `ALTER TABLE` is limited (no DROP COLUMN on old versions, no IF NOT EXISTS for ADD COLUMN) — one statement per file keeps failures obvious.
 2. **Handlers**: `src/handler/posts.rs` — handler fns ONLY (take `State<AppState>` + `Ctx`, use `db::blocking`), no route registration.
 3. **Routes**: merge ~5 lines inline in `handler::router()` (the single registry — never create per-file registration, never register elsewhere). One URL namespace per file; wrap private pages with the `require_auth` layer.
 4. **Templates**: `templates/posts.html` (+ `templates/posts_list.html` partial for HTMX swaps). New pages use `templates::Ctx` + `page()`; every POST form gets the hidden `csrf_token` input.
