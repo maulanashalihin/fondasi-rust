@@ -131,20 +131,19 @@ Rules:
   A dark floating card in a light airy shell is a violation, not a feature —
   adapt the pattern to the shell, never the other way around.
 
-### Cara menilai desain (rasa dulu, kode belakangan)
+### Match the shell, then stop
 
-Benar secara kode tidak berarti bagus dilihat. Untuk semua yang tampil di
-layar, urutannya dibalik:
+The shell layout (`web/templates/layout.html`) IS the design system: light,
+clean, subtle borders, black buttons. Every new visual must look like it
+already lived there. Concretely:
 
-1. **Lihat 2 detik, rasakan.** Kalau kesan pertamanya jadul atau aneh, itu
-   bug — sama parahnya dengan test merah. Jangan bela diri pakai alasan
-   "tapi markup-nya benar".
-2. **Contohnya masa kini, bukan repo sendiri.** Untuk tiap pola (toast,
-   error, empty state) tiru produk terbaik hari ini — bukan "Go dulu gimana".
-3. **Buang dulu, baru tambah.** Kalau jelek, yang dilepas pertama adalah
-   hiasan (box, tombol ×, border) — bukan ditambah. Modern = berani menghapus.
-4. **Browser yang menentukan.** Cek light + dark + HP sungguhan. Diff kode
-   dan satu screenshot tidak dihitung.
+- **When in doubt, do less.** A plain red line beats a decorated box; no
+  dismiss button beats a decorative one. If it feels dated, remove chrome
+  before adding any.
+- **One language per context.** Floating = dark card. In-flow = light text
+  and subtle surfaces. Never mix them.
+- **Prove it in the browser.** Light + dark + 360px, real browser, before
+  done. Diffs and single screenshots don't count.
 
 ## UX bar (must feel like a React app)
 
