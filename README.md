@@ -261,7 +261,8 @@ Same names as fondasi Go (`.env` files are interchangeable):
 | `APP_ENV` | `dev` | `prod` enables CSRF + Secure cookies |
 | `EMAIL_DRIVER` | `log` | `log` \| `smtp` \| `resend` \| `cloudflare` |
 | `REQUIRE_EMAIL_VERIFICATION` | `true` | `false` = register logs straight in |
-| `ACCESS_LOG` | `true` | `false` = silence per-request access log |
+| `ACCESS_LOG` | `true` | `true` \| `false` \| `errors` = per-request access log (`errors` = only 4xx/5xx; quiet prod behind a proxy). Old boolean files keep working; Go port reads it as on/off |
+| `LOG_LEVEL` | `info` | tracing verbosity (`error\|warn\|info\|debug\|trace`, EnvFilter directives allowed). `RUST_LOG`, when set, overrides it — same contract the Go port will adopt |
 | `TRUST_PROXY` | `false` | `true` = trust `CF-Connecting-IP` / `X-Forwarded-For` for rate limit (set when behind Cloudflare/Caddy; firewall origin to those proxies so headers can't be spoofed direct) |
 | `FROM_EMAIL` | `noreply@example.com` | sender address |
 | `SMTP_URL` | — | `smtp://user:pass@host:587` |

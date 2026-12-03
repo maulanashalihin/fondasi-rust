@@ -32,19 +32,32 @@ fn new_id() -> String {
 #[derive(Clone)]
 pub struct RequestId(pub String);
 
-/// Access log config: `TRUST_PROXY` decides whether `CF-Connecting-IP` /
-/// `X-Forwarded-For` may supply the logged `client_ip`.
+/// Access log config: `mode` selects the stream (`errors` = only 4xx/5xx),
+/// `trust_proxy` decides whether `CF-Connecting-IP` / `X-Forwarded-For`
+/// may supply the logged `client_ip`.
 #[derive(Clone, Copy)]
 pub struct AccessLog {
-    pub enabled: bool,
+    pub mode: AccessLogMode,
     pub trust_proxy: bool,
+}
+
+pub use crate::config::AccessLogMode;
+
+/// True when this response should emit an access line.
+fn should_log(mode: AccessLogMode, status: u16) -> bool {
+    match mode {
+        AccessLogMode::On => true,
+        AccessLogMode::Off => false,
+        AccessLogMode::Errors => status >= 400,
+    }
 }
 
 /// Access log: one line per request with the request_id + client IP
 /// (mirrors fondasi). Prod = JSON via the tracing subscriber; dev = text.
-/// Disabled entirely when ACCESS_LOG=false (skips timing + string work).
+/// Skipped entirely unless the mode says so (skips timing + string work).
 pub async fn access_log(State(cfg): State<AccessLog>, req: Request, next: Next) -> Response {
-    if !cfg.enabled {
+    let mode = cfg.mode;
+    if mode == AccessLogMode::Off {
         return next.run(req).await;
     }
     let start = std::time::Instant::now();
@@ -54,7 +67,18 @@ pub async fn access_log(State(cfg): State<AccessLog>, req: Request, next: Next) 
     let ip = real_ip(req.headers(), peer, cfg.trust_proxy);
     let id = req.extensions().get::<RequestId>().map(|r| r.0.clone()).unwrap_or_default();
     let resp = next.run(req).await;
-    tracing::info!(request_id = %id, client_ip = %ip, method = %method, path = %path, status = resp.status().as_u16(), elapsed_ms = start.elapsed().as_millis() as u64, "request");
+    let status = resp.status().as_u16();
+    if !should_log(mode, status) {
+        return resp;
+    }
+    // Severity follows the outcome: failures surface in warn/error streams.
+    if status >= 500 {
+        tracing::error!(request_id = %id, client_ip = %ip, method = %method, path = %path, status, elapsed_ms = start.elapsed().as_millis() as u64, "request");
+    } else if status >= 400 {
+        tracing::warn!(request_id = %id, client_ip = %ip, method = %method, path = %path, status, elapsed_ms = start.elapsed().as_millis() as u64, "request");
+    } else {
+        tracing::info!(request_id = %id, client_ip = %ip, method = %method, path = %path, status, elapsed_ms = start.elapsed().as_millis() as u64, "request");
+    }
     resp
 }
 
@@ -75,14 +99,31 @@ mod tests {
         assert_eq!(r.headers()["x-request-id"], "abc-123");
         let r = app.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert!(!r.headers()["x-request-id"].to_str().unwrap().is_empty());
-        // access log runs without panicking, on and off
-        let on = AccessLog { enabled: true, trust_proxy: false };
+        // access log runs without panicking, in every mode
+        let on = AccessLog { mode: AccessLogMode::On, trust_proxy: false };
         let app2 = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn_with_state(on, access_log));
         let r = app2.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.status(), StatusCode::OK);
-        let off = AccessLog { enabled: false, trust_proxy: false };
+        let off = AccessLog { mode: AccessLogMode::Off, trust_proxy: false };
         let app3 = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn_with_state(off, access_log));
         let r = app3.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
         assert_eq!(r.status(), StatusCode::OK);
+        let errs = AccessLog { mode: AccessLogMode::Errors, trust_proxy: false };
+        let app4 = Router::new().route("/", get(ok)).layer(axum::middleware::from_fn_with_state(errs, access_log));
+        let r = app4.oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn should_log_modes() {
+        assert!(should_log(AccessLogMode::On, 200));
+        assert!(should_log(AccessLogMode::On, 500));
+        assert!(!should_log(AccessLogMode::Off, 200));
+        assert!(!should_log(AccessLogMode::Off, 500));
+        assert!(!should_log(AccessLogMode::Errors, 200));
+        assert!(!should_log(AccessLogMode::Errors, 301));
+        assert!(should_log(AccessLogMode::Errors, 400));
+        assert!(should_log(AccessLogMode::Errors, 429));
+        assert!(should_log(AccessLogMode::Errors, 500));
     }
 }

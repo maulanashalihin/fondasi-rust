@@ -14,7 +14,7 @@ Guidelines for AI coding agents working on this repository.
 
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
-src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG)
+src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG, LOG_LEVEL)
 src/db.rs          # open + migrate; blocking() helper; Pool type
 src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes, purge — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
 src/auth/          # argon2 hash/verify, session + reset tokens

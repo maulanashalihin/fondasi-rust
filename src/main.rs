@@ -20,15 +20,17 @@ async fn main() {
         std::process::exit(1);
     }
 
+    // Verbosity: RUST_LOG (standard tracing override) wins when set,
+    // otherwise LOG_LEVEL from env (default "info"). Same contract the Go
+    // port will read as LOG_LEVEL — one name, both repos.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::try_new(cfg.log_level.clone())
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))
+    });
     if cfg.is_dev() {
-        tracing_subscriber::fmt()
-            .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
-            .init();
+        tracing_subscriber::fmt().with_env_filter(filter).init();
     } else {
-        tracing_subscriber::fmt()
-            .json()
-            .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
-            .init();
+        tracing_subscriber::fmt().json().with_env_filter(filter).init();
     }
 
     let pool = db::open(&cfg.db_path);
@@ -56,7 +58,7 @@ async fn main() {
         .layer(crate::middleware::recover::layer())
         .layer(axmw::from_fn(crate::middleware::requestid::request_id))
         .layer(axmw::from_fn_with_state(
-            crate::middleware::requestid::AccessLog { enabled: cfg.access_log, trust_proxy: cfg.trust_proxy },
+            crate::middleware::requestid::AccessLog { mode: cfg.access_log, trust_proxy: cfg.trust_proxy },
             crate::middleware::requestid::access_log,
         ));
 

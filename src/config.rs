@@ -1,5 +1,27 @@
 use std::env;
 
+/// Per-request access log mode. `errors` keeps prod quiet behind a proxy
+/// while failures (4xx/5xx) stay visible. Old boolean values keep working
+/// (`1/true/yes/on` → On, anything else non-empty → Off), so pre-tri-state
+/// `.env` files (and the Go port, which only knows on/off) degrade to Off
+/// instead of breaking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessLogMode {
+    On,
+    Off,
+    Errors,
+}
+
+impl AccessLogMode {
+    pub fn parse(s: &str) -> Self {
+        match s.to_lowercase().trim() {
+            "errors" | "error" => Self::Errors,
+            "1" | "true" | "yes" | "on" => Self::On,
+            _ => Self::Off,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 // allow(dead_code): email fields are used in phases 3-4 (mail + verify).
 #[allow(dead_code)]
@@ -15,9 +37,13 @@ pub struct Config {
     pub cf_token: String,
     pub cf_account_id: String,
     pub require_email_verification: bool,
-    /// Per-request access log lines. Default on (Rails/Laravel behavior);
-    /// set ACCESS_LOG=false for silence (or faster benchmarks).
-    pub access_log: bool,
+    /// Per-request access log. Default on (Rails/Laravel behavior);
+    /// `false` = silence, `errors` = only 4xx/5xx (quiet prod behind a proxy).
+    pub access_log: AccessLogMode,
+    /// Tracing verbosity (`error|warn|info|debug|trace`, full EnvFilter
+    /// directives allowed, e.g. `fondasi_rust=debug`). `RUST_LOG`, when set,
+    /// overrides this — same contract the Go port will read as `LOG_LEVEL`.
+    pub log_level: String,
     /// Trust proxy headers (`CF-Connecting-IP`, `X-Forwarded-For`) for IP
     /// detection (rate limit). Set TRUST_PROXY=true when behind Cloudflare
     /// or Caddy on the same host. Default false: headers are spoofable on
@@ -50,7 +76,11 @@ impl Config {
             cf_token: get("CF_API_TOKEN", ""),
             cf_account_id: get("CF_ACCOUNT_ID", ""),
             require_email_verification: get_bool("REQUIRE_EMAIL_VERIFICATION", true),
-            access_log: get_bool("ACCESS_LOG", true),
+            access_log: match env::var("ACCESS_LOG") {
+                Ok(v) if !v.is_empty() => AccessLogMode::parse(&v),
+                _ => AccessLogMode::On,
+            },
+            log_level: get("LOG_LEVEL", "info"),
             trust_proxy: get_bool("TRUST_PROXY", false),
         }
     }
@@ -110,7 +140,8 @@ mod tests {
             cf_token: "".into(),
             cf_account_id: "".into(),
             require_email_verification: true,
-            access_log: true,
+            access_log: AccessLogMode::On,
+            log_level: "info".into(),
             trust_proxy: false,
         }
     }
@@ -151,7 +182,7 @@ mod tests {
     #[test]
     fn load_reads_env_and_defaults() {
         let _guard = lock();
-        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION", "ACCESS_LOG", "TRUST_PROXY"];
+        let keys = ["PORT", "DB_PATH", "BASE_URL", "APP_ENV", "EMAIL_DRIVER", "REQUIRE_EMAIL_VERIFICATION", "ACCESS_LOG", "LOG_LEVEL", "TRUST_PROXY"];
         let prev: Vec<(String, Option<String>)> =
             keys.iter().map(|k| (k.to_string(), saved(k))).collect();
         env::set_var("PORT", "9999");
@@ -161,6 +192,7 @@ mod tests {
         env::set_var("EMAIL_DRIVER", "smtp");
         env::set_var("REQUIRE_EMAIL_VERIFICATION", "false");
         env::set_var("ACCESS_LOG", "false");
+        env::set_var("LOG_LEVEL", "warn");
         env::set_var("TRUST_PROXY", "true");
         let cfg = Config::load();
         assert_eq!(cfg.port, "9999");
@@ -169,19 +201,45 @@ mod tests {
         assert_eq!(cfg.env, "prod");
         assert_eq!(cfg.email_driver, "smtp");
         assert!(!cfg.require_email_verification);
-        assert!(!cfg.access_log);
+        assert_eq!(cfg.access_log, AccessLogMode::Off);
+        assert_eq!(cfg.log_level, "warn");
         assert!(cfg.trust_proxy);
         // Empty values fall back to defaults.
         env::set_var("PORT", "");
         env::remove_var("REQUIRE_EMAIL_VERIFICATION");
         env::remove_var("ACCESS_LOG");
+        env::remove_var("LOG_LEVEL");
         let cfg = Config::load();
         assert_eq!(cfg.port, "8081");
         assert!(cfg.require_email_verification);
-        assert!(cfg.access_log);
+        assert_eq!(cfg.access_log, AccessLogMode::On);
+        assert_eq!(cfg.log_level, "info");
         for (k, v) in prev {
             restore(&k, v);
         }
+    }
+
+    #[test]
+    fn access_log_mode_parse() {
+        assert_eq!(AccessLogMode::parse("true"), AccessLogMode::On);
+        assert_eq!(AccessLogMode::parse("1"), AccessLogMode::On);
+        assert_eq!(AccessLogMode::parse("YES"), AccessLogMode::On);
+        assert_eq!(AccessLogMode::parse("false"), AccessLogMode::Off);
+        assert_eq!(AccessLogMode::parse("0"), AccessLogMode::Off);
+        assert_eq!(AccessLogMode::parse("off"), AccessLogMode::Off);
+        assert_eq!(AccessLogMode::parse("errors"), AccessLogMode::Errors);
+        assert_eq!(AccessLogMode::parse("ERROR"), AccessLogMode::Errors);
+        // old boolean files keep working: unknown non-empty degrades to Off
+        assert_eq!(AccessLogMode::parse("bogus"), AccessLogMode::Off);
+    }
+
+    #[test]
+    fn access_log_errors_value_loads() {
+        let _guard = lock();
+        let prev = saved("ACCESS_LOG");
+        env::set_var("ACCESS_LOG", "errors");
+        assert_eq!(Config::load().access_log, AccessLogMode::Errors);
+        restore("ACCESS_LOG", prev);
     }
 
     #[test]
