@@ -83,9 +83,9 @@ macro_rules! frag {
 }
 
 frag!(HomeT, "home.html" { user: Option<DisplayUser> });
-frag!(RegisterT, "register.html" { csrf: String, email: String, email_err: String, password_err: String, top: String });
+frag!(RegisterT, "register.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool });
 frag!(AdminT, "admin.html" { users: Vec<AdminUser>, total_users: i64, queue_depth: i64 });
-frag!(LoginT, "login.html" { csrf: String, email: String, email_err: String, password_err: String, top: String });
+frag!(LoginT, "login.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool });
 frag!(ForgotT, "forgot.html" { sent: bool, csrf: String, email: String, email_err: String });
 frag!(ResetT, "reset.html" { csrf: String, token: String, password_err: String, top: String });
 frag!(VerifyT, "verify.html" { err: String, csrf: String });

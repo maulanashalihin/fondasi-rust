@@ -17,6 +17,8 @@ pub fn routes() -> Router<AppState> {
         .route("/register", get(register_page).post(register_post))
         .route("/login", get(login_page).post(login_post))
         .route("/logout", post(logout))
+        .route("/auth/google", get(google_login))
+        .route("/auth/google/callback", get(google_callback))
         .route("/forgot", get(forgot_page).post(forgot_post))
         .route("/reset", get(reset_page).post(reset_post))
         .route("/verify", get(verify))
@@ -73,7 +75,7 @@ fn logged_in(ctx: &Ctx) -> bool {
 }
 
 // --- register ---
-async fn register_page(req: Request) -> axum::response::Response {
+async fn register_page(State(s): State<AppState>, req: Request) -> axum::response::Response {
     let ctx = Ctx::from_request(&req);
     if logged_in(&ctx) {
         let h = HeaderMap::new();
@@ -82,6 +84,7 @@ async fn register_page(req: Request) -> axum::response::Response {
     page("register", "", &ctx, templates::s(templates::RegisterT {
         csrf: ctx.csrf.clone(), email: String::new(),
         email_err: String::new(), password_err: String::new(), top: String::new(),
+        google_enabled: s.cfg.google_enabled(),
     }))
 }
 
@@ -108,6 +111,7 @@ async fn register_post(
             email_err: crate::validate::get(&errs, "email").to_string(),
             password_err: crate::validate::get(&errs, "password").to_string(),
             top: String::new(),
+            google_enabled: s.cfg.google_enabled(),
         });
         return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
     }
@@ -128,6 +132,7 @@ async fn register_post(
                 csrf: ctx.csrf.clone(), email: f.email.clone(),
                 email_err: "email already taken".into(),
                 password_err: String::new(), top: String::new(),
+                google_enabled: s.cfg.google_enabled(),
             });
             return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
         }
@@ -168,7 +173,7 @@ fn ctx_of(ctx: &Ctx, title: &'static str, desc: &'static str) -> templates::Ctx 
 }
 
 // --- login ---
-async fn login_page(req: Request) -> axum::response::Response {
+async fn login_page(State(s): State<AppState>, req: Request) -> axum::response::Response {
     let ctx = Ctx::from_request(&req);
     if logged_in(&ctx) {
         let h = HeaderMap::new();
@@ -177,6 +182,7 @@ async fn login_page(req: Request) -> axum::response::Response {
     page("login", "", &ctx, templates::s(templates::LoginT {
         csrf: ctx.csrf.clone(), email: String::new(),
         email_err: String::new(), password_err: String::new(), top: String::new(),
+        google_enabled: s.cfg.google_enabled(),
     }))
 }
 
@@ -204,6 +210,7 @@ async fn login_post(
             email_err: crate::validate::get(&shape, "email").to_string(),
             password_err: crate::validate::get(&shape, "password").to_string(),
             top: String::new(),
+            google_enabled: s.cfg.google_enabled(),
         });
         return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "login", ""), b)));
     }
@@ -211,6 +218,7 @@ async fn login_post(
         let b = templates::s(templates::LoginT {
             csrf: ctx.csrf.clone(), email: f.email.clone(),
             email_err: String::new(), password_err: String::new(), top: msg.into(),
+            google_enabled: s.cfg.google_enabled(),
         });
         (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(c, "login", ""), b)))
     };
@@ -250,6 +258,247 @@ async fn logout(State(s): State<AppState>, req: Request) -> Resp {
     clear_session(&mut headers);
     mw::flash::set_flash(&mut headers, "info", "Logged out.");
     redirect("/", headers)
+}
+
+// --- Google OAuth (register-or-login) ---
+// Zero-dependency flow (plain HTTPS against Google's endpoints, short-lived
+// state cookie for CSRF), mirroring fondasi Go handler/oauth.go and dulak's
+// google-oauth.routes.ts. Disabled when GOOGLE_CLIENT_ID/SECRET are unset:
+// the button hides and the routes answer 400.
+
+const OAUTH_STATE_COOKIE: &str = "oauth_state";
+
+/// Google endpoints. `GOOGLE_*_URL` env overrides exist for tests only
+/// (httptest-style local servers — no network in unit tests).
+fn google_auth_url() -> String {
+    std::env::var("GOOGLE_AUTH_URL")
+        .unwrap_or_else(|_| "https://accounts.google.com/o/oauth2/v2/auth".into())
+}
+fn google_token_url() -> String {
+    std::env::var("GOOGLE_TOKEN_URL")
+        .unwrap_or_else(|_| "https://oauth2.googleapis.com/token".into())
+}
+fn google_userinfo_url() -> String {
+    std::env::var("GOOGLE_USERINFO_URL")
+        .unwrap_or_else(|_| "https://www.googleapis.com/oauth2/v2/userinfo".into())
+}
+
+fn google_redirect_uri(cfg: &crate::config::Config) -> String {
+    format!("{}/auth/google/callback", cfg.base_url.trim_end_matches('/'))
+}
+
+fn set_oauth_state(headers: &mut HeaderMap, state: &str, cfg: &crate::config::Config, req_headers: &HeaderMap) {
+    // Secure only on prod + real TLS (direct or via the
+    // X-Forwarded-Proto proxy header) — mirrors set_session above.
+    let secure = cfg.env == "prod"
+        && req_headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
+    let mut c = format!("{OAUTH_STATE_COOKIE}={state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600");
+    if secure {
+        c.push_str("; Secure");
+    }
+    headers.append(header::SET_COOKIE, c.parse().unwrap());
+}
+
+fn clear_oauth_state(headers: &mut HeaderMap) {
+    headers.append(
+        header::SET_COOKIE,
+        format!("{OAUTH_STATE_COOKIE}=; Path=/; Max-Age=0").parse().unwrap(),
+    );
+}
+
+fn google_auth_redirect(cfg: &crate::config::Config, state: &str) -> String {
+    let q = [
+        ("client_id", cfg.google_client_id.clone()),
+        ("redirect_uri", google_redirect_uri(cfg)),
+        ("response_type", "code".into()),
+        ("scope", "openid email profile".into()),
+        ("state", state.to_string()),
+        ("prompt", "select_account".into()),
+    ];
+    let query: Vec<String> = q
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "{}={}",
+                urlencoding(k),
+                urlencoding(v)
+            )
+        })
+        .collect();
+    format!("{}?{}", google_auth_url(), query.join("&"))
+}
+
+fn urlencoding(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+struct GoogleProfile {
+    id: String,
+    email: String,
+    name: String,
+}
+
+async fn exchange_code(code: &str, client_id: &str, secret: &str, redirect_uri: &str) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .post(google_token_url())
+        .form(&[
+            ("code", code),
+            ("client_id", client_id),
+            ("client_secret", secret),
+            ("redirect_uri", redirect_uri),
+            ("grant_type", "authorization_code"),
+        ])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err("google oauth: token exchange failed".into());
+    }
+    let data: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    data.get("access_token")
+        .and_then(|v| v.as_str())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "google oauth: token exchange returned no access token".to_string())
+}
+
+async fn fetch_google_profile(access_token: &str) -> Result<GoogleProfile, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(google_userinfo_url())
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err("google oauth: profile fetch failed".into());
+    }
+    let data: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let id = data.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let email = data.get("email").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+    let email = email.trim().to_string();
+    if id.is_empty() || email.is_empty() {
+        return Err("google oauth: profile is missing id/email".into());
+    }
+    let mut name = data
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if name.is_empty() {
+        name = email.split('@').next().unwrap_or("user").to_string();
+    }
+    if name.chars().count() > 60 {
+        name = name.chars().take(60).collect();
+    }
+    Ok(GoogleProfile { id, email, name })
+}
+
+/// Find by google_id, link by email, else create a verified user
+/// (empty password_hash: OAuth-only until forgot-password sets one).
+async fn find_or_create_google(pool: &db::Pool, profile: GoogleProfile) -> Result<i64, String> {
+    db::blocking(pool, move |c| {
+        if let Some(u) = db::users::by_google_id(c, &profile.id).map_err(|e| e.to_string())? {
+            return Ok(u.id);
+        }
+        if let Some(u) = db::users::by_email(c, &profile.email).map_err(|e| e.to_string())? {
+            if let Some(ref gid) = u.google_id {
+                if gid != &profile.id {
+                    return Err("google oauth: email is already linked to a different Google account".to_string());
+                }
+            } else {
+                db::users::link_google(c, u.id, &profile.id).map_err(|e| e.to_string())?;
+            }
+            return Ok(u.id);
+        }
+        db::users::create_google(c, &profile.email, &profile.name, &profile.id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+async fn google_login(State(s): State<AppState>, ctx: Ctx) -> Resp {
+    let mut headers = HeaderMap::new();
+    if !s.cfg.google_enabled() {
+        return (StatusCode::BAD_REQUEST, headers, Html("Google OAuth is not configured".to_string()));
+    }
+    let (state, _) = auth::token::new_token();
+    set_oauth_state(&mut headers, &state, &s.cfg, &ctx.headers);
+    redirect(&google_auth_redirect(&s.cfg, &state), headers)
+}
+
+#[derive(Deserialize, Default)]
+struct GoogleCallbackQuery {
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    error: String,
+}
+
+async fn google_callback(
+    State(s): State<AppState>,
+    ctx: Ctx,
+    axum::extract::Query(q): axum::extract::Query<GoogleCallbackQuery>,
+) -> Resp {
+    let mut headers = HeaderMap::new();
+    let stored = crate::cookies::get(&ctx.headers, OAUTH_STATE_COOKIE).unwrap_or_default();
+    clear_oauth_state(&mut headers);
+    let fail = |mut headers: HeaderMap| {
+        mw::flash::set_flash(&mut headers, "error", "Google sign-in failed. Please try again or use email.");
+        redirect("/login", headers)
+    };
+    if !q.error.is_empty() || q.code.is_empty() || q.state.is_empty() || stored.is_empty() || q.state != stored {
+        return fail(headers);
+    }
+    let redirect_uri = google_redirect_uri(&s.cfg);
+    let profile = match exchange_code(&q.code, &s.cfg.google_client_id, &s.cfg.google_client_secret, &redirect_uri).await {
+        Ok(token) => match fetch_google_profile(&token).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(error = %e, "google profile fetch failed");
+                return fail(headers);
+            }
+        },
+        Err(e) => {
+            tracing::warn!(error = %e, "google token exchange failed");
+            return fail(headers);
+        }
+    };
+    let user_id = match find_or_create_google(&s.pool, profile).await {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!(error = %e, "google find-or-create failed");
+            return fail(headers);
+        }
+    };
+    let (raw, hash_tok) = auth::token::new_token();
+    let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
+    let pool2 = s.pool.clone();
+    let wrote = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, user_id, exp)).await;
+    if wrote.is_err() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("login failed".to_string()));
+    }
+    // Re-set the session cookie AFTER clearing oauth state: two Set-Cookie
+    // headers coexist fine (append, not insert).
+    set_session(&mut headers, &raw, exp, &s.cfg, &ctx.headers);
+    redirect("/todos", headers)
 }
 // --- forgot / reset ---
 async fn forgot_page(req: Request) -> axum::response::Response {
@@ -1004,5 +1253,226 @@ mod coverage_tests {
         drop_table(&t, "CREATE TRIGGER no_vupd BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT, 'nope'); END").await;
         let (s, _) = t.get(&format!("/verify?token={raw}")).await;
         assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
+
+#[cfg(test)]
+mod oauth_tests {
+    use super::super::testsupport;
+    use axum::http::StatusCode;
+
+    // Process env is global: every test touching GOOGLE_*_URL overrides
+    // serializes on this async mutex and restores the env afterwards.
+    // (tokio Mutex, not std: the guard is held across .await.)
+    static OAUTH_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// Minimal HTTP stub: one canned JSON response, then done.
+    fn fake_json(status: u16, body: &'static str) -> String {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let ln = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", ln.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let Ok((mut s, _)) = ln.accept() else { return };
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut len = 0usize;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if r.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let t = line.trim().to_lowercase();
+                if let Some(v) = t.strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            if len > 0 {
+                let mut buf = vec![0u8; len];
+                let _ = r.read_exact(&mut buf);
+            }
+            let _ = s.write_all(
+                format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        });
+        url
+    }
+
+    /// Point the OAuth endpoints at local stubs. Returns the env lock guard:
+    /// hold it until the test ends, then clear the overrides.
+    async fn stub_google(profile: &'static str) -> tokio::sync::MutexGuard<'static, ()> {
+        let guard = OAUTH_ENV_LOCK.lock().await;
+        std::env::set_var("GOOGLE_TOKEN_URL", fake_json(200, r#"{"access_token":"mock-token"}"#));
+        std::env::set_var("GOOGLE_USERINFO_URL", fake_json(200, profile));
+        guard
+    }
+
+    fn unstub_google() {
+        std::env::remove_var("GOOGLE_TOKEN_URL");
+        std::env::remove_var("GOOGLE_USERINFO_URL");
+    }
+
+    fn enable_google(t: &mut testsupport::T) {
+        let mut cfg = (*t.state.cfg).clone();
+        cfg.google_client_id = "test-client-id".into();
+        cfg.google_client_secret = "test-client-secret".into();
+        t.state.cfg = std::sync::Arc::new(cfg);
+        t.app = super::super::router(t.state.clone());
+    }
+
+    /// GET /auth/google (no redirects followed in T): the Location carries
+    /// the Google auth URL + state, and the state cookie is set.
+    async fn start_oauth(t: &mut testsupport::T) -> String {
+        let (s, h, _) = t.get_full("/auth/google").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let loc = h.get(axum::http::header::LOCATION).unwrap().to_str().unwrap().to_string();
+        assert!(loc.contains("accounts.google.com"), "{loc}");
+        assert!(loc.contains("client_id=test-client-id"), "{loc}");
+        let state = loc.split("state=").nth(1).unwrap_or("").split('&').next().unwrap_or("").to_string();
+        assert!(!state.is_empty(), "{loc}");
+        assert!(h.get_all(axum::http::header::SET_COOKIE).iter().any(|v| v.to_str().unwrap().starts_with("oauth_state=")), "state cookie must be set");
+        state
+    }
+
+    #[tokio::test]
+    async fn google_disabled() {
+        let mut t = testsupport::T::new(true);
+        let (s, _, b) = t.get_full("/auth/google").await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+        assert!(b.contains("not configured"), "{b}");
+        // Button hidden on both auth pages when unconfigured.
+        for uri in ["/login", "/register"] {
+            let (s, b) = t.get(uri).await;
+            assert_eq!(s, StatusCode::OK);
+            assert!(!b.contains("/auth/google"), "{uri} must hide the Google button");
+        }
+    }
+
+    #[tokio::test]
+    async fn google_login_shows_button_and_redirects() {
+        let mut t = testsupport::T::new(true);
+        enable_google(&mut t);
+        for uri in ["/login", "/register"] {
+            let (s, b) = t.get(uri).await;
+            assert_eq!(s, StatusCode::OK);
+            assert!(b.contains("/auth/google"), "{uri} must show the Google button");
+        }
+        start_oauth(&mut t).await;
+    }
+
+    #[tokio::test]
+    async fn google_callback_state_mismatch() {
+        let mut t = testsupport::T::new(true);
+        enable_google(&mut t);
+        let _state = start_oauth(&mut t).await;
+        // Wrong state -> back to login with a flash, no session.
+        let (s, _, _) = t.get_full("/auth/google/callback?code=x&state=tampered").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, b) = t.get("/login").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("Google sign-in failed"), "{b}");
+        // Missing code likewise fails.
+        let (s, _, _) = t.get_full("/auth/google/callback?state=only").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+    }
+
+    #[tokio::test]
+    async fn google_callback_success_creates_verified_user() {
+        let _env = stub_google(r#"{"id":"g123","email":"GUser@Example.com","name":"G User"}"#).await;
+        let mut t = testsupport::T::new(true);
+        enable_google(&mut t);
+        let state = start_oauth(&mut t).await;
+        let (s, h, _) = t.get_full(&format!("/auth/google/callback?code=authcode&state={state}")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/todos");
+        let (s, b) = t.get("/todos").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("guser@example.com"), "{b}");
+        // Verified + linked in the DB (email lowercased like dulak).
+        let verified: i64 = testsupport::q(&t.state, "SELECT email_verified_at IS NOT NULL FROM users WHERE email='guser@example.com'").await;
+        assert_eq!(verified, 1);
+        let google_id: String = testsupport::q(&t.state, "SELECT COALESCE(google_id,'') FROM users WHERE email='guser@example.com'").await;
+        assert_eq!(google_id, "g123");
+        // OAuth-only users have no password: password login stays rejected.
+        let mut t2 = testsupport::T::anon(&t.state);
+        let (s, _, b) = t2.post("/login", "email=guser%40example.com&password=password123").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("wrong email or password"), "{b}");
+        unstub_google();
+    }
+
+    #[tokio::test]
+    async fn google_repeat_login_no_duplicate() {
+        let _env = stub_google(r#"{"id":"g1","email":"r@t.id","name":"R"}"#).await;
+        let mut t = testsupport::T::new(true);
+        enable_google(&mut t);
+        for _ in 0..2 {
+            let state = start_oauth(&mut t).await;
+            let (s, _, _) = t.get_full(&format!("/auth/google/callback?code=c&state={state}")).await;
+            assert_eq!(s, StatusCode::SEE_OTHER);
+        }
+        let n: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM users WHERE email='r@t.id'").await;
+        assert_eq!(n, 1);
+        unstub_google();
+    }
+
+    #[tokio::test]
+    async fn google_links_by_email() {
+        let _env = stub_google(r#"{"id":"g999","email":"link@t.id","name":"Link User"}"#).await;
+        let mut t = testsupport::T::login("link@t.id").await;
+        enable_google(&mut t);
+        let state = start_oauth(&mut t).await;
+        let (s, _, _) = t.get_full(&format!("/auth/google/callback?code=c&state={state}")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let google_id: String = testsupport::q(&t.state, "SELECT COALESCE(google_id,'') FROM users WHERE email='link@t.id'").await;
+        assert_eq!(google_id, "g999");
+        let n: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM users").await;
+        assert_eq!(n, 1);
+        unstub_google();
+    }
+
+    #[tokio::test]
+    async fn google_rejects_conflicting_link() {
+        let _env = stub_google(r#"{"id":"g-new","email":"clash@t.id","name":"Clash"}"#).await;
+        let mut t = testsupport::T::new(true);
+        enable_google(&mut t);
+        let pool = t.state.pool.clone();
+        crate::db::blocking(&pool, |c| {
+            c.execute(
+                "INSERT INTO users(email, name, password_hash, google_id, email_verified_at) VALUES('clash@t.id','Clash','x','g-other',CURRENT_TIMESTAMP)",
+                [],
+            )?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let state = start_oauth(&mut t).await;
+        let (s, h, _) = t.get_full(&format!("/auth/google/callback?code=c&state={state}")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/login");
+        let google_id: String = testsupport::q(&t.state, "SELECT COALESCE(google_id,'') FROM users WHERE email='clash@t.id'").await;
+        assert_eq!(google_id, "g-other");
+        unstub_google();
+    }
+
+    #[test]
+    fn google_auth_redirect_shape() {
+        let cfg = crate::config::Config {
+            google_client_id: "cid".into(),
+            ..crate::config::Config::load()
+        };
+        let url = super::google_auth_redirect(&cfg, "s t+a&te=");
+        assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"), "{url}");
+        assert!(url.contains("client_id=cid"), "{url}");
+        assert!(url.contains("scope=openid%20email%20profile"), "{url}");
+        assert!(url.contains("state=s%20t%2Ba%26te%3D"), "{url}");
+        assert!(url.contains("prompt=select_account"), "{url}");
+        assert_eq!(super::urlencoding("abc-_.~"), "abc-_.~");
     }
 }
