@@ -1,0 +1,10 @@
+<h1 class="text-2xl font-bold tracking-tight dark:text-white">reset password</h1>
+<% if top != "" { %><p class="mt-4 flex items-center gap-1.5 text-sm font-medium text-red-600 dark:text-red-400" role="alert"><svg class="h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span><%= top %></span></p><% } %>
+<form method="POST" action="/reset" novalidate class="mt-4 flex flex-col gap-2 max-w-sm">
+<input type="hidden" name="csrf_token" value="<%= csrf %>"/>
+<input type="hidden" name="token" value="<%= token %>"/>
+<label class="flex flex-col gap-1 text-sm dark:text-gray-200"><span class="font-medium">new password (min 8)</span>
+<% if password_err != "" { %><input aria-invalid="true" class="rounded-lg border border-red-500 bg-white p-2 w-full text-base min-h-[44px] focus:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600/20 dark:bg-gray-900 dark:text-gray-100" name="password" type="password" required/><span class="mt-1 flex items-center gap-1.5 text-sm font-medium text-red-600 dark:text-red-400" role="alert"><svg class="h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span><%= password_err %></span></span>
+<% } else { %><input class="rounded-lg border border-gray-300 bg-white p-2 w-full text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="password" type="password" required/><% } %></label>
+<button class="rounded-lg bg-black text-white p-2 min-h-[44px] dark:bg-white dark:text-black">update password</button>
+</form>

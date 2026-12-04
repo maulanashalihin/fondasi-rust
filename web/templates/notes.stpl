@@ -1,0 +1,19 @@
+<h1 class="text-2xl font-bold tracking-tight dark:text-white">notes</h1>
+<form method="GET" action="/notes" hx-get="/notes" hx-target="#list" hx-swap="innerHTML" hx-push-url="true" hx-trigger="submit, keyup changed delay:400ms" class="mt-4 flex gap-2">
+<input class="rounded-lg border border-gray-300 bg-white p-2 flex-1 min-w-0 text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder-gray-500" name="q" placeholder="search title or body..." value="<%= q %>"/>
+<button class="rounded-lg border border-gray-300 bg-white px-4 min-h-[44px] shrink-0 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100">search</button>
+</form>
+<form hx-post="/notes" hx-target="#list" hx-swap="innerHTML" hx-on::after-request="this.reset()" class="mt-4 flex flex-col gap-2 sm:flex-row">
+<input type="hidden" name="csrf_token" value="<%= csrf %>"/>
+<input class="rounded-lg border border-gray-300 bg-white p-2 flex-1 min-w-0 text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder-gray-500" name="title" placeholder="new note title..." required/>
+<input class="rounded-lg border border-gray-300 bg-white p-2 flex-1 min-w-0 text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder-gray-500" name="body" placeholder="body (optional)"/>
+<button class="bg-black text-white px-4 min-h-[44px] sm:shrink-0 rounded-lg dark:bg-white dark:text-black">add</button>
+</form>
+<div id="list" class="mt-4">
+<%- list %>
+</div>
+<% if total_pages > 1 { %><nav class="mt-4 flex gap-2 items-center">
+<% if page > 1 { %><a class="rounded-lg border border-gray-300 bg-white px-3 min-h-[44px] inline-flex items-center dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" href="<%= base %>page=<%= page - 1 %>">‹ prev</a><% } %>
+<span class="text-sm text-gray-600 dark:text-gray-400">page <%= page %> / <%= total_pages %></span>
+<% if page < total_pages { %><a class="rounded-lg border border-gray-300 bg-white px-3 min-h-[44px] inline-flex items-center dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" href="<%= base %>page=<%= page + 1 %>">next ›</a><% } %>
+</nav><% } %>

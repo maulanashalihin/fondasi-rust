@@ -226,7 +226,7 @@ async fn home(req: Request) -> impl IntoResponse {
         csrf: mw::csrf::current(&req),
         flash: mw::flash::current(&req),
     };
-    let body = templates::HomeT { user: ctx.user.clone() }.to_string();
+    let body = templates::s(templates::HomeT { user: ctx.user.clone() });
     Html(templates::page(&ctx, body))
 }
 

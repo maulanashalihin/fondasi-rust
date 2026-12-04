@@ -27,8 +27,8 @@ base64 = "0.22"
 sha2 = "0.10"
 lettre = "0.11"
 reqwest = { version = "0.12", features = ["blocking", "json"] }
-askama = "0.14.0"
 tokio-stream = "0.1"
+sailfish = { version = "0.11", features = ["derive"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
@@ -43,8 +43,6 @@ sha2 = "0.10"
 # crypto crates keeps rebuilds fast while login stays ~50ms. Params and
 # hashes are untouched (old hashes still verify).
 [profile.dev.package.argon2]
-opt-level = 3
-[profile.dev.package.blake2]
 opt-level = 3
 
 [workspace]
