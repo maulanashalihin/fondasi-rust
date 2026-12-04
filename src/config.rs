@@ -36,6 +36,10 @@ pub struct Config {
     pub resend_key: String,
     pub cf_token: String,
     pub cf_account_id: String,
+    /// Google OAuth (optional — login button hidden when unset).
+    /// Both or none: half-configured OAuth can never complete.
+    pub google_client_id: String,
+    pub google_client_secret: String,
     pub require_email_verification: bool,
     /// Per-request access log. Default on (Rails/Laravel behavior);
     /// `false` = silence, `errors` = only 4xx/5xx (quiet prod behind a proxy).
@@ -125,6 +129,8 @@ impl Config {
             resend_key: get("RESEND_API_KEY", ""),
             cf_token: get("CF_API_TOKEN", ""),
             cf_account_id: get("CF_ACCOUNT_ID", ""),
+            google_client_id: get("GOOGLE_CLIENT_ID", ""),
+            google_client_secret: get("GOOGLE_CLIENT_SECRET", ""),
             require_email_verification: get_bool("REQUIRE_EMAIL_VERIFICATION", true),
             access_log: match env::var("ACCESS_LOG") {
                 Ok(v) if !v.is_empty() => AccessLogMode::parse(&v),
@@ -139,6 +145,13 @@ impl Config {
 
     pub fn is_dev(&self) -> bool {
         self.env != "prod"
+    }
+
+    /// Google OAuth is configured (login button shows, routes live).
+    /// Disabled when both are empty; half-configured (exactly one set)
+    /// is a boot problem, see problems().
+    pub fn google_enabled(&self) -> bool {
+        !self.google_client_id.is_empty() && !self.google_client_secret.is_empty()
     }
 }
 
@@ -212,6 +225,14 @@ impl Config {
                 got: if self.base_url.is_empty() { "(empty)".into() } else { self.base_url.clone() },
                 want: "https://your-domain",
                 fix: "BASE_URL=https://example.com (used in email links) — see .env.example",
+            });
+        }
+        if (self.google_client_id.is_empty()) != (self.google_client_secret.is_empty()) {
+            out.push(Problem {
+                var: "GOOGLE_CLIENT_ID",
+                got: "half-configured".into(),
+                want: "both or none",
+                fix: "GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET must be set together (Google OAuth stays disabled otherwise) — see .env.example",
             });
         }
         if self.port.trim().is_empty() {
@@ -299,6 +320,8 @@ mod tests {
             resend_key: "re_test".into(),
             cf_token: "tok".into(),
             cf_account_id: "acc".into(),
+            google_client_id: "".into(),
+            google_client_secret: "".into(),
             require_email_verification: true,
             access_log: AccessLogMode::On,
             slow_query_ms: 0,
@@ -410,6 +433,37 @@ mod tests {
         env::set_var("ACCESS_LOG", "errors");
         assert_eq!(Config::load().access_log, AccessLogMode::Errors);
         restore("ACCESS_LOG", prev);
+    }
+
+    #[test]
+    fn google_enabled_and_half_configured() {
+        let mut c = test_cfg("dev", "log", "http://localhost:8081");
+        assert!(!c.google_enabled());
+        assert!(c.problems().is_empty());
+        c.google_client_id = "id".into();
+        c.google_client_secret = "sec".into();
+        assert!(c.google_enabled());
+        assert!(c.problems().is_empty());
+        // Half-configured OAuth can never complete: boot problem.
+        c.google_client_secret = "".into();
+        assert!(!c.google_enabled());
+        assert!(c.problems().iter().any(|p| p.var == "GOOGLE_CLIENT_ID"));
+    }
+
+    #[test]
+    fn google_env_loads() {
+        let _guard = lock();
+        let (k1, k2) = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET");
+        let p1 = saved(k1);
+        let p2 = saved(k2);
+        env::set_var(k1, "cid");
+        env::set_var(k2, "csec");
+        assert!(Config::load().google_enabled());
+        env::remove_var(k1);
+        env::remove_var(k2);
+        assert!(!Config::load().google_enabled());
+        restore(k1, p1);
+        restore(k2, p2);
     }
 
     #[test]

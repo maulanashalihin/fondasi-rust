@@ -63,6 +63,7 @@ pub const REGISTERED: &[&str] = &[
     "00007_notes_fts.sql",
     "00008_jobs.sql",
     "00009_role.sql",
+    "00010_google_id.sql",
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
@@ -78,6 +79,8 @@ static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
         M::up(include_str!("../migrations/00008_jobs.sql")).down("DROP TABLE IF EXISTS jobs;"),
         // 00009 has no real down (SQLite can't drop a column): no-op like Go.
         M::up(include_str!("../migrations/00009_role.sql")).down("SELECT 1;"),
+        M::up(include_str!("../migrations/00010_google_id.sql"))
+            .down("DROP INDEX IF EXISTS idx_users_google_id;"),
     ])
 });
 

@@ -180,7 +180,7 @@ Stay safe:
 
 Everything below works out of the box and is covered by tests:
 
-- Auth: register / login (remember-me 90d) / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`) + per-field validation errors preserved across renders
+- Auth: register / login (remember-me 90d) / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`) + Google OAuth register-or-login (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, button hidden when unset; OAuth users are auto-verified and can set a password later via forgot-password) + per-field validation errors preserved across renders
 - Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (FTS5 prefix + `LIKE` fallback, edit page) + opt-in JSON API (`ENABLE_JSON_API` + `Accept: application/json`)
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages; roles + `/admin` overview
 - Async mail queue (1s poller, poison-drop) + `just backup` snapshots (`VACUUM INTO` + gzip + prune, S3 hint, `litestream.example.yml` for replication)
@@ -276,6 +276,7 @@ Same names as fondasi Go (`.env` files are interchangeable):
 | `SMTP_URL` | — | `smtp://user:pass@host:587` |
 | `RESEND_API_KEY` | — | `re_...` |
 | `CF_API_TOKEN` / `CF_ACCOUNT_ID` | — | Cloudflare Email Service |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — | Google OAuth (both or none; unset = button hidden) |
 
 Email drivers (`EMAIL_DRIVER=log|smtp|resend|cloudflare` in `.env`):
 
@@ -285,6 +286,12 @@ Email drivers (`EMAIL_DRIVER=log|smtp|resend|cloudflare` in `.env`):
 - `cloudflare`: `CF_API_TOKEN` + `CF_ACCOUNT_ID` → POST `https://api.cloudflare.com/client/v4/accounts/{id}/email/sending/send`
 
 Forgot-password always replies success (prevents user enumeration).
+
+Google OAuth setup (optional — login button hidden when unset):
+
+1. [Google Cloud Console](https://console.cloud.google.com/) → APIs & Services → Credentials → Create Credentials → OAuth client ID (Web application).
+2. Authorized redirect URI: `{BASE_URL}/auth/google/callback` (e.g. `http://localhost:8081/auth/google/callback` in dev).
+3. Set `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` in `.env` (both or none — half-configured refuses to boot).
 
 Prod refuses to boot with `EMAIL_DRIVER=log` or a localhost `BASE_URL`.
 

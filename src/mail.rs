@@ -142,6 +142,8 @@ mod tests {
             resend_key: "k".into(),
             cf_token: "t".into(),
             cf_account_id: "a".into(),
+            google_client_id: "".into(),
+            google_client_secret: "".into(),
             require_email_verification: true,
             access_log: crate::config::AccessLogMode::On,
             slow_query_ms: 0,

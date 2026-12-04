@@ -1,4 +1,4 @@
-use askama::Template;
+use sailfish::TemplateSimple;
 
 use crate::middleware::flash::Flash;
 
@@ -32,8 +32,8 @@ impl DisplayUser {
     }
 }
 
-#[derive(Template)]
-#[template(path = "layout.html")]
+#[derive(TemplateSimple)]
+#[template(path = "layout.stpl")]
 struct Layout {
     title: &'static str,
     desc: &'static str,
@@ -56,8 +56,8 @@ impl From<Flash> for FlashMsg {
     }
 }
 
-pub fn s<T: Template>(t: T) -> String {
-    t.render().unwrap()
+pub fn s<T: TemplateSimple>(t: T) -> String {
+    t.render_once().unwrap()
 }
 
 pub fn page(ctx: &Ctx, body: String) -> String {    Layout {
@@ -68,38 +68,86 @@ pub fn page(ctx: &Ctx, body: String) -> String {    Layout {
         flash: ctx.flash.clone().map(FlashMsg::from),
         body,
     }
-    .render()
+    .render_once()
     .unwrap()
 }
 
-macro_rules! frag {
-    ($name:ident, $path:literal { $($f:ident : $t:ty),* }) => {
-        #[derive(Template)]
-        #[template(path = $path)]
-        pub struct $name {
-            $(pub $f : $t,)*
-        }
-    };
+#[derive(TemplateSimple)]
+#[template(path = "home.stpl")]
+pub struct HomeT {
+    pub user: Option<DisplayUser>,
 }
 
-frag!(HomeT, "home.html" { user: Option<DisplayUser> });
-frag!(RegisterT, "register.html" { csrf: String, email: String, email_err: String, password_err: String, top: String });
-frag!(AdminT, "admin.html" { users: Vec<AdminUser>, total_users: i64, queue_depth: i64 });
-frag!(LoginT, "login.html" { csrf: String, email: String, email_err: String, password_err: String, top: String });
-frag!(ForgotT, "forgot.html" { sent: bool, csrf: String, email: String, email_err: String });
-frag!(ResetT, "reset.html" { csrf: String, token: String, password_err: String, top: String });
-frag!(VerifyT, "verify.html" { err: String, csrf: String });
-frag!(ErrorFragmentT, "error_fragment.html" { msg: String });
+#[derive(TemplateSimple)]
+#[template(path = "register.stpl")]
+pub struct RegisterT {
+    pub csrf: String,
+    pub email: String,
+    pub email_err: String,
+    pub password_err: String,
+    pub top: String,
+    pub google_enabled: bool,
+}
 
-#[derive(Template)]
-#[template(path = "error.html")]
+#[derive(TemplateSimple)]
+#[template(path = "admin.stpl")]
+pub struct AdminT {
+    pub users: Vec<AdminUser>,
+    pub total_users: i64,
+    pub queue_depth: i64,
+}
+
+#[derive(TemplateSimple)]
+#[template(path = "login.stpl")]
+pub struct LoginT {
+    pub csrf: String,
+    pub email: String,
+    pub email_err: String,
+    pub password_err: String,
+    pub top: String,
+    pub google_enabled: bool,
+}
+
+#[derive(TemplateSimple)]
+#[template(path = "forgot.stpl")]
+pub struct ForgotT {
+    pub sent: bool,
+    pub csrf: String,
+    pub email: String,
+    pub email_err: String,
+}
+
+#[derive(TemplateSimple)]
+#[template(path = "reset.stpl")]
+pub struct ResetT {
+    pub csrf: String,
+    pub token: String,
+    pub password_err: String,
+    pub top: String,
+}
+
+#[derive(TemplateSimple)]
+#[template(path = "verify.stpl")]
+pub struct VerifyT {
+    pub err: String,
+    pub csrf: String,
+}
+
+#[derive(TemplateSimple)]
+#[template(path = "error_fragment.stpl")]
+pub struct ErrorFragmentT {
+    pub msg: String,
+}
+
+#[derive(TemplateSimple)]
+#[template(path = "error.stpl")]
 pub struct ErrorT {
     pub code: u16,
     pub title: String,
 }
 
-#[derive(Template)]
-#[template(path = "todos.html")]
+#[derive(TemplateSimple)]
+#[template(path = "todos.stpl")]
 pub struct TodosT {
     pub csrf: String,
     pub list: String,
@@ -108,8 +156,8 @@ pub struct TodosT {
     pub total_pages: i64,
 }
 
-#[derive(Template)]
-#[template(path = "todos_list.html")]
+#[derive(TemplateSimple)]
+#[template(path = "todos_list.stpl")]
 pub struct TodoListT {
     pub csrf: String,
     pub items: Vec<TodoItem>,
@@ -122,8 +170,8 @@ pub struct TodoItem {
     pub done: bool,
 }
 
-#[derive(Template)]
-#[template(path = "notes.html")]
+#[derive(TemplateSimple)]
+#[template(path = "notes.stpl")]
 pub struct NotesT {
     pub csrf: String,
     pub q: String,
@@ -133,8 +181,8 @@ pub struct NotesT {
     pub base: String,
 }
 
-#[derive(Template)]
-#[template(path = "notes_list.html")]
+#[derive(TemplateSimple)]
+#[template(path = "notes_list.stpl")]
 pub struct NoteListT {
     pub csrf: String,
     pub items: Vec<NoteItem>,
@@ -142,8 +190,8 @@ pub struct NoteListT {
     pub is_empty: bool,
 }
 
-#[derive(Template)]
-#[template(path = "notes_edit.html")]
+#[derive(TemplateSimple)]
+#[template(path = "notes_edit.stpl")]
 pub struct NoteEditT {
     pub csrf: String,
     pub id: i64,
@@ -216,3 +264,4 @@ mod tests {
         assert!(html.contains("/login"), "{html}");
     }
 }
+
