@@ -152,7 +152,7 @@ What the agent must preserve (remind it if needed):
   flash banner block must survive the swap.
 - The nav must stay auth-aware (show login/register when logged out,
   email + logout when logged in) — never a static nav.
-- Sample CSS goes to `web/assets/input.css`, favicon to `web/assets/favicon.svg`, images/fonts: drop images under `web/public/` (served as-is; reference via `/public/<name>` for 1-day browser+edge cache), fonts under `web/static/`.
+- Sample CSS goes to `web/assets/input.css`, favicon to `web/assets/favicon.svg`, images and fonts: drop them under `web/public/` (served as-is; reference via `/public/<name>` for 1-day browser+edge cache — version font filenames, e.g. `inter-v1.woff2`, so a new file busts the cache).
   No `onclick="..."` attributes and no inline `<script>` blocks (both
   blocked by our Content-Security-Policy) — use external files +
   `hx-on:` handlers instead.
