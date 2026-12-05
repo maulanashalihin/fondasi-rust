@@ -391,6 +391,30 @@ You need: a VPS with SSH access, this repo pushed to GitHub, and
 optionally a domain (write `none` in the prompt if you don't have one —
 the app will run on `http://SERVER_IP:PORT`).
 
+### How it works — deploy theory in 30 seconds
+
+The server is deliberately dumb: it only stores the finished app
+(binary + web files + database) and runs it. Nothing is ever built or
+edited on the server — no toolchain, no git clone, no surprises.
+
+Every deploy and update follows the same parcel analogy:
+
+1. **Build at home.** Your machine cross-compiles the Linux binary and
+   bundles the web assets, then checks the parcel is complete (binary
+   hash + every hashed file listed in `manifest.json`).
+2. **Ship, then verify.** The agent uploads to `/tmp` on the server and
+   re-checks the hash — a corrupted upload is caught before anything stops.
+3. **Swap in under a second.** Stop the service, keep the old binary as
+   `server.prev`, move the new files in, start. Measured stop-to-start:
+   0.27s; users notice <1s.
+4. **Rollback is one copy.** If health checks fail, the previous binary
+   is restored in seconds. The database was backed up first, so data can
+   come back too.
+
+You never type any of this. The entire interface is: paste the prompt
+file to your AI agent, answer its questions, read the green checks.
+If you can copy-paste, you can deploy.
+
 The first deploy writes `deploy.env` in your project root (SSH address,
 paths, port — gitignored, never commit it). Update prompts read it back,
 so routine updates need no editing — just paste. No manual SSH or
