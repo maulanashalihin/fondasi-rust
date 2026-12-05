@@ -454,13 +454,37 @@ fn cmd_css(root: &Path) -> i32 {
             return 1;
         }
     };
+    // Build to a temp file first: identical output must not bump mtime,
+    // or the watcher would restart the server on every template-only save.
+    if let Err(e) = fs::create_dir_all(root.join(".fondasi")) {
+        println!("mkdir .fondasi: {e}");
+        return 1;
+    }
+    let tmp = root.join(".fondasi/app.css.tmp");
     let st = Command::new(&tw)
-        .args(["-i", "web/assets/input.css", "-o", "web/static/app.css", "--minify"])
+        .arg("-i")
+        .arg("web/assets/input.css")
+        .arg("-o")
+        .arg(&tmp)
+        .arg("--minify")
         .current_dir(root)
         .status();
     match st {
         Ok(s) if s.success() => {
-            println!("css: web/static/app.css rebuilt");
+            let out = root.join("web/static/app.css");
+            let fresh = fs::read(&tmp).unwrap_or_default();
+            let same = fs::read(&out).map(|old| old == fresh).unwrap_or(false);
+            let _ = fs::remove_file(&tmp);
+            if same {
+                println!("css: web/static/app.css unchanged");
+            } else {
+                if let Err(e) = fs::write(&out, fresh) {
+                    println!("css: write failed: {e}");
+                    return 1;
+                }
+                println!("css: web/static/app.css rebuilt");
+            }
+            write_css_memo(root);
             0
         }
         _ => {
@@ -468,6 +492,63 @@ fn cmd_css(root: &Path) -> i32 {
             1
         }
     }
+}
+
+/// Fingerprint of the CSS inputs: tailwind version + input.css + every
+/// web/templates/**/*.html (sorted). A template class addition changes the
+/// fingerprint, so `css-if-changed` rebuilds exactly when needed.
+fn css_fingerprint(root: &Path) -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    fn hash_file<H: Hasher>(h: &mut H, path: &Path) {
+        // Missing file still advances the hash (its absence is state too).
+        match fs::read(path) {
+            Ok(b) => b.hash(h),
+            Err(_) => path.hash(h),
+        }
+    }
+    fn collect_html(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                collect_html(&p, out);
+            } else if p.extension().and_then(|s| s.to_str()) == Some("html") {
+                out.push(p);
+            }
+        }
+    }
+    let mut h = DefaultHasher::new();
+    TAILWIND_VERSION.hash(&mut h);
+    hash_file(&mut h, &root.join("web/assets/input.css"));
+    let mut templates = Vec::new();
+    collect_html(&root.join("web/templates"), &mut templates);
+    templates.sort();
+    for p in &templates {
+        p.strip_prefix(root).unwrap_or(p).to_string_lossy().hash(&mut h);
+        hash_file(&mut h, p);
+    }
+    format!("{:x}", h.finish())
+}
+
+/// Record the current fingerprint so `css-if-changed` can skip rebuilds.
+fn write_css_memo(root: &Path) {
+    let _ = fs::create_dir_all(root.join(".fondasi"));
+    let _ = fs::write(root.join(".fondasi/css.hash"), css_fingerprint(root));
+}
+
+/// Rebuild app.css only when its inputs changed (see css_fingerprint).
+/// Quiet on no-op so every watcher cycle stays noise-free.
+fn cmd_css_if_changed(root: &Path) -> i32 {
+    let out_missing = !root.join("web/static/app.css").is_file();
+    if !out_missing {
+        if let Ok(have) = fs::read_to_string(root.join(".fondasi/css.hash")) {
+            if have.trim() == css_fingerprint(root) {
+                return 0;
+            }
+        }
+    }
+    cmd_css(root)
 }
 
 /// Bundle entries for `just js`, relative to web/assets and web/static:
@@ -595,7 +676,7 @@ fn cmd_background(root: &Path, port: &str) -> i32 {
     // the child is reparented (Unix) / keeps running (Windows).
     // (Default kill_on_drop(false): dropping Child never kills it.)
     let mut cmd = Command::new("cargo");
-    cmd.args(["watch", "-q", "-x", "run"])
+    cmd.args(["watch", "-q", "-x", "run -p fondasi-dev -- css-if-changed", "-x", "run"])
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(log)
@@ -661,7 +742,7 @@ fn cmd_run(root: &Path, port: &str) -> i32 {
         return 1;
     }
     let mut cmd = Command::new("cargo");
-    cmd.args(["watch", "-q", "-x", "run"]).current_dir(root);
+    cmd.args(["watch", "-q", "-x", "run -p fondasi-dev -- css-if-changed", "-x", "run"]).current_dir(root);
     for (k, v) in server_env(port, false) {
         cmd.env(k, v);
     }
@@ -923,7 +1004,7 @@ fn cmd_reset(root: &Path, port: &str) -> i32 {
 }
 
 fn print_usage() {
-    eprintln!("usage: fondasi-dev {{run|background|status|stop|logs|restart|smoke|guard|css|js|reset}}");
+    eprintln!("usage: fondasi-dev {{run|background|status|stop|logs|restart|smoke|guard|css|css-if-changed|js|reset}}");
 }
 
 fn main() {
@@ -952,6 +1033,7 @@ fn main() {
         "smoke" => cmd_smoke(&root, &port),
         "guard" => cmd_guard(&root, &port),
         "css" => cmd_css(&root),
+        "css-if-changed" => cmd_css_if_changed(&root),
         "js" => cmd_js(&root),
         "reset" => cmd_reset(&root, &port),
         _ => {
@@ -1068,5 +1150,28 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn css_fingerprint_tracks_inputs() {
+        // Same inputs -> same fingerprint (memo hit path); any template
+        // or input.css change flips it; missing dirs never panic.
+        let dir = std::env::temp_dir().join(format!("fondasi-dev-css-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let assets = dir.join("web/assets");
+        let templates = dir.join("web/templates");
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir_all(&templates).unwrap();
+        fs::write(assets.join("input.css"), "@import \"tailwindcss\";").unwrap();
+        fs::write(templates.join("a.html"), "<div class=\"flex\"></div>").unwrap();
+        let base = super::css_fingerprint(&dir);
+        assert_eq!(super::css_fingerprint(&dir), base);
+        fs::write(templates.join("a.html"), "<div class=\"grid\"></div>").unwrap();
+        assert_ne!(super::css_fingerprint(&dir), base);
+        let base2 = super::css_fingerprint(&dir);
+        fs::write(templates.join("b.html"), "x").unwrap();
+        assert_ne!(super::css_fingerprint(&dir), base2);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(super::css_fingerprint(&dir), super::css_fingerprint(&dir));
     }
 }
