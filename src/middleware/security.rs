@@ -74,8 +74,9 @@ pub async fn security_minimal(req: Request, next: Next) -> Response {
 pub async fn cache_static(req: Request, next: Next) -> Response {
     let immutable = hashed(req.uri().path());
     let mut resp = next.run(req).await;
-    resp.headers_mut().insert(
-        header::CACHE_CONTROL,
+    // or_insert: a handler-set value (e.g. no-store on a 404 miss) always
+    // wins over the URL-hash guess.
+    resp.headers_mut().entry(header::CACHE_CONTROL).or_insert(
         if immutable { "public, max-age=31536000, immutable" } else { "no-store" }.parse().unwrap(),
     );
     resp
