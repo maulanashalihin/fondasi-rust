@@ -158,10 +158,10 @@ What the agent must preserve (remind it if needed):
 
 ### 3. Ship it
 
-1. Pick the deploy prompt (`prompts/deploy-systemd.txt`), fill its 5
+1. Pick the deploy prompt (`prompts/deploy-systemd.md`), fill its 5
    placeholders (server IP, repo, domain-or-`none`, path, port).
 2. Paste the whole file to your agent and answer its questions.
-3. Every time you push new code, paste `prompts/update-systemd.txt`.
+3. Every time you push new code, paste `prompts/update-systemd.md`.
 
 Stay safe:
 
@@ -345,8 +345,8 @@ over SSH:
 
 | target | first deploy | routine update |
 |---|---|---|
-| bare VPS (systemd, primary) | `prompts/deploy-systemd.txt` | `prompts/update-systemd.txt` |
-| single container (secondary) | `prompts/deploy-docker.txt` | `prompts/update-docker.txt` |
+| bare VPS (systemd, primary) | `prompts/deploy-systemd.md` | `prompts/update-systemd.md` |
+| single container (secondary) | `prompts/deploy-docker.md` | `prompts/update-docker.md` |
 | HTTPS afterwards | Cloudflare or Caddy in front | — |
 
 You need: a VPS with SSH access, this repo pushed to GitHub, and
