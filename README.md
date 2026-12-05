@@ -16,6 +16,10 @@ one binary, one file. Rust port of
 `axum + SQLite (rusqlite, bundled — no system libs) + askama + argon2id`,
 HTMX/Alpine, rusqlite_migration migrations.
 
+**Deploy in under a second — or let your AI agent do it.**
+Cross-compiled locally, hash-verified upload, measured 0.27s swap,
+instant rollback. No toolchain on the server.
+
 > **Safe for non-coders:** you never touch code — describe features in
 > words and your AI agent builds, tests, and deploys them. Start here:
 > [vibecoder guide](#vibecoder-guide-no-coding-needed).
@@ -184,13 +188,17 @@ Everything below works out of the box and is covered by tests:
 - Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (FTS5 prefix + `LIKE` fallback, edit page) + opt-in JSON API (`ENABLE_JSON_API` + `Accept: application/json`)
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages; roles + `/admin` overview
 - Async mail queue (1s poller, poison-drop) + `just backup` snapshots (`VACUUM INTO` + gzip + prune, S3 hint, `litestream.example.yml` for replication)
-- Session: DB + HttpOnly SameSite cookie; read-once flash messages
 - Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
 - Type-checked `askama` templates + shared layout, 404/500 pages
 - Tailwind CSS + esbuild via auto-downloaded CLI binaries, hashed-asset `manifest.json` + immutable cache for prod (hashed JS/CSS), 1-day shared cache for `/public` images, plain names in dev
 - Security headers (CSP, nosniff, framing, referrer) + per-IP rate limiting on auth + graceful shutdown
-- Tested: `cargo test` (auth + verification E2E, prod CSRF, purge, todos/notes CRUD) + `cargo clippy -- -D warnings` + coverage on Codecov
+- Tested: `cargo test` (auth + verification E2E, prod CSRF, purge, todos/notes CRUD) + `cargo clippy -- -D warnings` + coverage on Codecov (99% line coverage, public badge)
 - Dev manager: auto-reload via cargo watch, lock file `.fondasi/dev.json`
+
+Not ported from the Go version (on purpose): SSE `/events`, the
+`SLOW_QUERY_MS` slow-query log, and JSON `/healthz` — add them if your
+app needs them; the middleware/handler patterns to build on are the
+same.
 
 ## stack
 
@@ -344,7 +352,7 @@ src/db/<domain>.rs # ONE typed fn per query, raw SQL (dulak pattern, NOT codegen
 src/auth|mail|cookies|assets|templates
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
-migrations/        # rusqlite_migration, embedded in the binary (V1__init.sql)
+migrations/        # rusqlite_migration, embedded in the binary (00001–00010)
 web/assets/        # input.css + app.js + theme.js + favicon.svg + package.json (sources, edited; app.js always bundled, *.ts/*.tsx each become a bundle, npm opt-in via `just js`)
 web/static/         # build outputs, committed (app.css via `just css`, app.js + theme.js + favicon.svg via `just js`/build.rs) + hashed copies + manifest.json (release-only, gitignored) — never place hand files here
 web/public/         # hand-placed images (og-image, thumbnails — committed, served as-is, no build step); reference via `/public/<name>`
@@ -373,7 +381,8 @@ cargo test --workspace            # unit + handler E2E (oneshot, temp-file DBs) 
 cargo clippy --workspace --all-targets --tests -- -D warnings
 ```
 
-Coverage (llvm-cov) uploads to Codecov from CI on every push to `main`.
+Coverage (llvm-cov) uploads to Codecov from CI on every push to `main`
+— public badge, currently 99% line coverage.
 
 ## deploy
 
@@ -434,6 +443,8 @@ changes. If you can point at a file, you can deploy.
       refuses to boot in prod with `log`
 - [ ] `BASE_URL` is your `https://` domain (also required at boot)
 - [ ] Daily backup cron active (set up by the deploy prompt)
+- [ ] Restore drill done once: copy the newest backup to `/tmp`, run
+      `PRAGMA integrity_check` → ok (a backup you never restored is a guess)
 - [ ] HTTPS in front (Cloudflare or Caddy) — required for Secure cookies + CSRF
 - [ ] `TRUST_PROXY=true` when behind that proxy (else all users share one
       rate-limit bucket) — and the origin port reachable only via the proxy
