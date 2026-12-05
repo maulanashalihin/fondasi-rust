@@ -377,16 +377,6 @@ Coverage (llvm-cov) uploads to Codecov from CI on every push to `main`.
 
 ## deploy
 
-Systemd on a bare VPS (no Docker). Fill the 5 placeholders in the
-prompt file, paste the whole file to any coding agent — it deploys
-over SSH:
-
-| target | first deploy | routine update |
-|---|---|---|
-| bare VPS (systemd, primary) | `prompts/deploy-systemd.md` | `prompts/update-systemd.md` |
-| single container (secondary) | `prompts/deploy-docker.md` | `prompts/update-docker.md` |
-| HTTPS afterwards | `prompts/setup-caddy.md` or `prompts/setup-cloudflare.md` | — |
-
 You need: a VPS with SSH access, this repo pushed to GitHub, and
 optionally a domain (write `none` in the prompt if you don't have one —
 the app will run on `http://SERVER_IP:PORT`).
@@ -411,14 +401,31 @@ Every deploy and update follows the same parcel analogy:
    is restored in seconds. The database was backed up first, so data can
    come back too.
 
-You never type any of this. The entire interface is: paste the prompt
-file to your AI agent, answer its questions, read the green checks.
-If you can copy-paste, you can deploy.
+### prompts/: the checklist above, ready to paste
 
-The first deploy writes `deploy.env` in your project root (SSH address,
-paths, port — gitignored, never commit it). Update prompts read it back,
-so routine updates need no editing — just paste. No manual SSH or
-`systemctl` commands needed from you; the agent does it all.
+That whole flow lives in `prompts/` — one file per job. Pick by target:
+
+| target | first deploy | routine update |
+|---|---|---|
+| bare VPS (systemd, primary) | `prompts/deploy-systemd.md` | `prompts/update-systemd.md` |
+| single container (secondary) | `prompts/deploy-docker.md` | `prompts/update-docker.md` |
+| HTTPS afterwards | `prompts/setup-caddy.md` or `prompts/setup-cloudflare.md` | — |
+
+First-deploy prompts open with placeholders for you to fill (app name,
+server IP, repo, domain-or-`none`, path, port); update prompts need no
+editing at all — the first deploy wrote `deploy.env` (SSH address,
+paths, port — gitignored, never commit it) and update prompts read it
+back. Paste the whole file to any coding agent, answer its questions,
+read the green checks (matching hashes, healthz 200, all hashed assets
+200, backup kept). Rollback steps are inside if anything is red — no
+manual SSH or `systemctl` from you, ever.
+
+The hard-won lessons live in the prompts, not in your head: stop
+before overwriting (a running binary can't be replaced), verify the
+hash before stopping anything, keep `server.prev` for instant
+rollback, sync hashed assets as a set, back up first. Prompts are
+versioned with the code, so instructions never go stale when the app
+changes. If you can copy-paste, you can deploy.
 
 ### Before you go live
 
