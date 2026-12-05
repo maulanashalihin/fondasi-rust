@@ -348,7 +348,7 @@ over SSH:
 |---|---|---|
 | bare VPS (systemd, primary) | `prompts/deploy-systemd.md` | `prompts/update-systemd.md` |
 | single container (secondary) | `prompts/deploy-docker.md` | `prompts/update-docker.md` |
-| HTTPS afterwards | Cloudflare or Caddy in front | — |
+| HTTPS afterwards | `prompts/setup-caddy.md` or `prompts/setup-cloudflare.md` | — |
 
 You need: a VPS with SSH access, this repo pushed to GitHub, and
 optionally a domain (write `none` in the prompt if you don't have one —

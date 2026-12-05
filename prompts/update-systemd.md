@@ -9,6 +9,9 @@ scp — see step 3).
 
 Update my APP_NAME app. Read ./deploy.env for SSH, path, service, port.
 
+APP_NAME in the commands below = your app name (last segment of DEPLOY_PATH,
+same as DEPLOY_SERVICE).
+
 Key facts (learned the hard way — do not improvise around these):
 - The binary on the server is a LOCAL cross-compile product, NOT a
   server build. Never `cargo build` on the server (no toolchain there,

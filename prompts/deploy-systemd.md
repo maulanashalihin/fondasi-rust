@@ -269,4 +269,4 @@ Steps:
     or litestream file/s3 + snapshots verified), and any issues.
 
 > After the agent finishes, your app is live on the chosen port.
-> For HTTPS, put Cloudflare (or Caddy) in front like the Go demo.
+> For HTTPS, paste the setup-caddy.md or setup-cloudflare.md prompt.

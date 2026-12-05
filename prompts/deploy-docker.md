@@ -95,4 +95,4 @@ Steps:
 11. Tell me the status, the port used, and any issues.
 
 > After the agent finishes, your app is live on the chosen port inside a
-> container. For HTTPS, put Cloudflare (or Caddy) in front like the Go demo.
+> container. For HTTPS, paste the setup-caddy.md or setup-cloudflare.md prompt.

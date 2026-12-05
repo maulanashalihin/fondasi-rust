@@ -7,13 +7,14 @@
 # Or copy the relevant section into /etc/litestream.yml on your server.
 #
 # This file is an example only — copy and fill S3_* then run litestream
-# alongside fondasi-rust.
+# alongside your app (see prompts/deploy-systemd.md step 12-13 for
+# the full server setup).
 
 dbs:
   - path: ./data/app.db
     replicas:
       # Primary: S3 or R2 (same API). Fill via env or replace inline.
-      - url: s3://fondasi-backups/app.db
+      - url: s3://APP_NAME-backups/app.db
         endpoint: ${S3_ENDPOINT}
         access-key-id: ${S3_ACCESS_KEY}
         secret-access-key: ${S3_SECRET_KEY}

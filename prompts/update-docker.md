@@ -10,6 +10,9 @@ no container stop needed for backups (the app sets a 5s busy
 timeout). Downtime (~1 minute) only happens at the swap in step 4;
 say so up front.
 
+APP_NAME in the commands below = your app name (the image/container
+name prefix recorded at deploy: DEPLOY_CONTAINER is APP_NAME-app).
+
 Read deploy.env, then update the app: SSH in and run everything below.
 Stop on any failure, report — never force. `git status --short` in
 DEPLOY_PATH must be EMPTY (no local mods) or stop.
