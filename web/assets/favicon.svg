@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#0F172A"/>
+  <!-- F column -->
+  <rect x="20" y="13" width="8" height="29" rx="1.5" fill="#F8FAFC"/>
+  <rect x="20" y="13" width="26" height="8" rx="1.5" fill="#F8FAFC"/>
+  <rect x="20" y="26" width="19" height="7" rx="1.5" fill="#F8FAFC"/>
+  <!-- foundation slab: Rust orange (Go edition uses Go cyan #00ADD8) -->
+  <rect x="14" y="46" width="36" height="6" rx="2" fill="#CE422B"/>
+</svg>

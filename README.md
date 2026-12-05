@@ -148,7 +148,7 @@ What the agent must preserve (remind it if needed):
   flash banner block must survive the swap.
 - The nav must stay auth-aware (show login/register when logged out,
   email + logout when logged in) — never a static nav.
-- Sample CSS goes to `web/assets/input.css`, images/fonts under `web/static/` (served as-is).
+- Sample CSS goes to `web/assets/input.css`, favicon to `web/assets/favicon.svg`, images/fonts: drop images under `web/public/` (served as-is; reference via `/public/<name>` for 1-day browser+edge cache), fonts under `web/static/`.
   No `onclick="..."` attributes and no inline `<script>` blocks (both
   blocked by our Content-Security-Policy) — use external files +
   `hx-on:` handlers instead.
@@ -158,8 +158,8 @@ What the agent must preserve (remind it if needed):
 
 ### 3. Ship it
 
-1. Pick the deploy prompt (`prompts/deploy-systemd.md`), fill its 5
-   placeholders (server IP, repo, domain-or-`none`, path, port).
+1. Pick the deploy prompt (`prompts/deploy-systemd.md`), fill its 6
+   placeholders (app name, server IP, repo, domain-or-`none`, path, port).
 2. Paste the whole file to your agent and answer its questions.
 3. Every time you push new code, paste `prompts/update-systemd.md`.
 
@@ -187,7 +187,7 @@ Everything below works out of the box and is covered by tests:
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages
 - Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
 - Type-checked `askama` templates + shared layout, 404/500 pages
-- Tailwind CSS + esbuild via auto-downloaded CLI binaries, hashed-asset `manifest.json` + immutable cache for prod, plain names in dev
+- Tailwind CSS + esbuild via auto-downloaded CLI binaries, hashed-asset `manifest.json` + immutable cache for prod (hashed JS/CSS), 1-day shared cache for `/public` images, plain names in dev
 - Security headers (CSP, nosniff, framing, referrer) + per-IP rate limiting on auth + graceful shutdown
 - Tested: `cargo test` (auth + verification E2E, prod CSRF, purge, todos/notes CRUD) + `cargo clippy -- -D warnings` + coverage on Codecov
 - Dev manager: auto-reload via cargo watch, lock file `.fondasi/dev.json`
@@ -308,8 +308,9 @@ src/auth|mail|cookies|assets|templates
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
 src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
 migrations/        # rusqlite_migration, embedded in the binary (V1__init.sql)
-web/assets/        # input.css + app.js + theme.js (sources, edited; app.js bundles ESM via `just js`)
-web/static/         # app.css (built via `just css`, committed) + app.js + theme.js (built via `just js`, committed) + hashed copies (release-only, gitignored)
+web/assets/        # input.css + app.js + theme.js + favicon.svg + package.json (sources, edited; app.js always bundled, *.ts/*.tsx each become a bundle, npm opt-in via `just js`)
+web/static/         # build outputs, committed (app.css via `just css`, app.js + theme.js + favicon.svg via `just js`/build.rs) + hashed copies + manifest.json (release-only, gitignored) — never place hand files here
+web/public/         # hand-placed images (og-image, thumbnails — committed, served as-is, no build step); reference via `/public/<name>`
 web/templates/      # askama *.html: layout + pages + partials (todos_list, notes_list)
 build.rs           # dev: plain names; release: hashed copies + manifest.json
 justfile           # thin wrapper over tools/dev (pure Rust, cross-platform)
@@ -325,7 +326,7 @@ Mac/Linux/Windows, including PowerShell/CMD). Without `just`, run
 
 - Human: `just dev` (foreground + auto-reload, Ctrl+C to stop).
 - AI agent: `just dev-bg` (detached, lock `.fondasi/dev.json`), check `just dev-status`, logs `just dev-logs`, stop `just dev-stop`, restart `just dev-restart`, fresh DB `just dev-reset`.
-- Extra: `just smoke` (5-step live smoke test), `just css` (rebuild `app.css`; tailwind binary auto-downloads to `.tools/` on first run), `just js` (bundle+minify `app.js`, copy `theme.js`; esbuild binary auto-downloads the same way).
+- Extra: `just smoke` (5-step live smoke test), `just css` (rebuild `app.css`; tailwind binary auto-downloads to `.tools/` on first run), `just js` (bundle `app.js` + any `*.ts`/`*.tsx` entries, copy `theme.js`; esbuild binary auto-downloads the same way; `npm install` in `web/assets/` only needed when you import npm packages).
 - Editing `*.rs`/`*.html`/`*.css`/`*.svg` rebuilds automatically, no manual restart — including the background server. Never run both at once: `dev-bg` refuses when the port is taken, `dev` refuses when the agent lock is live.
 
 ### testing

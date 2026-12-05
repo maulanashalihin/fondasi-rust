@@ -9,6 +9,7 @@ backups/
 data/
 deploy.env
 lcov.info
+node_modules/
 web/static/*.*.*
 web/static/manifest.json
 .playwright-cli/

@@ -26,6 +26,8 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub mail: Arc<dyn mail::Sender>,
     pub static_dir: String,
+    /// Hand-placed images served as-is via /public (og-image, thumbnails).
+    pub public_dir: String,
     /// Boot time for /healthz uptime. Zero-ish in tests (Instant::now at setup).
     pub started_at: std::time::Instant,
 }
@@ -48,7 +50,9 @@ impl AppState {
         std::fs::write(tmp_static.join("app.js"), "x").unwrap();
         std::fs::write(tmp_static.join("theme.js"), "x").unwrap();
         std::fs::write(tmp_static.join("favicon.svg"), "<svg/>").unwrap();
-        (Self { pool, cfg: Arc::new(cfg), mail, static_dir: tmp_static.to_str().unwrap().to_string(), started_at: std::time::Instant::now() }, dir)
+        let tmp_public = dir.path().join("public");
+        std::fs::create_dir_all(&tmp_public).unwrap();
+        (Self { pool, cfg: Arc::new(cfg), mail, static_dir: tmp_static.to_str().unwrap().to_string(), public_dir: tmp_public.to_str().unwrap().to_string(), started_at: std::time::Instant::now() }, dir)
     }
 }
 
@@ -108,7 +112,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
 }
 
 /// Single router (mirrors fondasi routes.go): used by main + tests.
-/// Two groups: `machine` (health/static/well-known — no HTML, no forms,
+/// Two groups: `machine` (health/static/public/well-known — no HTML, no forms,
 /// no session, minimal security headers) and `html` (everything else,
 /// full stack: flash + session + CSRF + full CSP).
 pub fn router(state: AppState) -> Router {
@@ -117,6 +121,10 @@ pub fn router(state: AppState) -> Router {
     let machine = Router::new()
         .route("/healthz", get(healthz))
         .route("/events", get(events))
+        .route(
+            "/public/{*path}",
+            get(serve_public).route_layer(middleware::from_fn(mw::security::cache_public)),
+        )
         .route(
             "/static/{*path}",
             get(serve_static).route_layer(middleware::from_fn(mw::security::cache_static)),
@@ -159,6 +167,8 @@ fn mime_for(path: &str) -> &'static str {
         "js" => "application/javascript",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
         "ico" => "image/x-icon",
         "woff2" => "font/woff2",
         "woff" => "font/woff",
@@ -167,6 +177,14 @@ fn mime_for(path: &str) -> &'static str {
 }
 
 async fn serve_static(State(s): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
+    serve_file(&s.static_dir, path).await
+}
+
+async fn serve_public(State(s): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
+    serve_file(&s.public_dir, path).await
+}
+
+async fn serve_file(dir: &str, path: String) -> impl IntoResponse {
     // Block path traversal (CWE-22): axum percent-decodes before matching,
     // so `%2e%2e` arrives here as `..`. Reject any `..` segment plus
     // absolute and Windows-style paths before touching the filesystem.
@@ -179,7 +197,7 @@ async fn serve_static(State(s): State<AppState>, Path(path): Path<String>) -> im
         return (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], "not found").into_response();
     }
     let name = crate::assets::file(&path);
-    let full = format!("{}/{}", s.static_dir.trim_end_matches('/'), name);
+    let full = format!("{}/{}", dir.trim_end_matches('/'), name);
     match tokio::fs::read(&full).await {
         Ok(b) => ([(header::CONTENT_TYPE, mime_for(&full))], b).into_response(),
         // Same poison-404 guard as the traversal branch (hashed URL, missing file).
@@ -520,6 +538,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_brand_assets_shared_cached() {
+        // /public/* serves the same dir as /static/* but for plain unhashed
+        // feature images (og-image, thumbnails): bounded 1-day shared cache
+        // (browser + Cloudflare HIT) instead of immutable; misses stay
+        // no-store via serve_static so a missing file never poisons the edge.
+        let mut t = testsupport::T::new(true);
+        std::fs::write(std::path::Path::new(&t.state.public_dir).join("og-image.webp"), "x").unwrap();
+        let (s, h, _) = t.get_full("/public/og-image.webp").await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h.get("content-type").unwrap(), "image/webp");
+        assert_eq!(h.get("cache-control").unwrap(), "public, max-age=86400");
+        assert!(h.get("content-security-policy").is_none());
+        assert!(h.get("set-cookie").is_none());
+        let (s, h, _) = t.get_full("/public/does-not-exist.png").await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(h.get("cache-control").unwrap(), "no-store");
+    }
+
+    #[tokio::test]
     async fn cache_contract_machine_vs_html() {
         let mut t = testsupport::T::new(true);
         // HTML pages: full CSP + private, no-store (personalized + CSRF forms).
@@ -552,6 +589,9 @@ mod tests {
         assert_eq!(super::mime_for("a.js"), "application/javascript");
         assert_eq!(super::mime_for("a.svg"), "image/svg+xml");
         assert_eq!(super::mime_for("a.png"), "image/png");
+        assert_eq!(super::mime_for("a.jpg"), "image/jpeg");
+        assert_eq!(super::mime_for("a.jpeg"), "image/jpeg");
+        assert_eq!(super::mime_for("a.webp"), "image/webp");
         assert_eq!(super::mime_for("a.ico"), "image/x-icon");
         assert_eq!(super::mime_for("a.woff2"), "font/woff2");
         assert_eq!(super::mime_for("a.woff"), "font/woff");

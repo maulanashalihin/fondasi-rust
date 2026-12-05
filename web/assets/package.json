@@ -1,0 +1,7 @@
+{
+  "name": "assets",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Frontend dependencies for this app. Bundled by esbuild (`just js`) — no Node needed at runtime or on the server.",
+  "dependencies": {}
+}

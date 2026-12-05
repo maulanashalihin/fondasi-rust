@@ -15,10 +15,15 @@ fn main() {
     println!("cargo:rerun-if-changed={dir}/app.css");
     println!("cargo:rerun-if-changed={dir}/app.js");
     println!("cargo:rerun-if-changed={dir}/theme.js");
-    println!("cargo:rerun-if-changed={dir}/favicon.svg");
+    println!("cargo:rerun-if-changed={root}/web/assets/favicon.svg");
     println!("cargo:rerun-if-changed=web/assets/app.js");
     println!("cargo:rerun-if-changed=web/assets/theme.js");
     println!("cargo:rerun-if-changed=web/templates");
+
+    // favicon.svg source of truth lives in web/assets/ (web/static holds
+    // only build outputs); refresh the plain copy every build so dev
+    // serving and release hashing never read a stale file.
+    let _ = std::fs::copy(format!("{root}/web/assets/favicon.svg"), format!("{dir}/favicon.svg"));
 
     if profile != "release" {
         // dev: make sure no hashed leftovers remain from a previous release build
@@ -35,8 +40,34 @@ fn main() {
         return;
     }
 
+    // Release: hash every plain asset the server may serve by hashed URL:
+    // all *.js / *.css / *.svg in web/static (theme.js included — it is
+    // never *bundled* but still gets a hashed URL via the manifest).
+    // manifest.json and already-hashed outputs (<name>.<hex>.<ext>) are
+    // skipped so a rebuild never hashes its own outputs. New `just js`
+    // entries (e.g. editor.ts -> editor.js) are picked up with no code
+    // change.
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n == "manifest.json" {
+                continue;
+            }
+            let Some((stem, ext)) = n.rsplit_once('.') else { continue };
+            if !matches!(ext, "js" | "css" | "svg") {
+                continue;
+            }
+            if stem.contains('.') {
+                continue; // already-hashed output from a previous build
+            }
+            names.push(n);
+        }
+    }
+    names.sort();
+
     let mut manifest = HashMap::new();
-    for name in ["app.css", "app.js", "theme.js", "favicon.svg"] {
+    for name in names {
         let src = format!("{dir}/{name}");
         let Ok(bytes) = std::fs::read(&src) else { continue };
         let mut h = sha2::Sha256::new();

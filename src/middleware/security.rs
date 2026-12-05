@@ -69,6 +69,20 @@ pub async fn security_minimal(req: Request, next: Next) -> Response {
     resp
 }
 
+/// CachePublic: `/public/*` brand/feature images (favicons, og-image,
+/// thumbnails) use plain unhashed filenames, so `immutable` would risk
+/// stale-forever on rename-free updates. A bounded 1-day `max-age` still
+/// lets browsers and Cloudflare cache (HIT) with at most a day of
+/// staleness. Handler-set Cache-Control wins when already present
+/// (e.g. no-store on a 404 miss).
+pub async fn cache_public(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    resp.headers_mut()
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("public, max-age=86400"));
+    resp
+}
+
 /// CacheStatic: hashed files (app.<hash>.css) -> immutable for 1 year.
 /// Without a manifest (dev) -> no-store.
 pub async fn cache_static(req: Request, next: Next) -> Response {
@@ -87,6 +101,18 @@ mod tests {
     use super::*;
     use axum::{Router, routing::get};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn public_brand_assets_are_shared_cached() {
+        // /public/* filenames carry no content hash, so they get a bounded
+        // 1-day max-age (browser + Cloudflare HIT) instead of immutable.
+        async fn ok() -> &'static str {
+            "x"
+        }
+        let app = Router::new().route("/public/icon.png", get(ok)).layer(axum::middleware::from_fn(cache_public));
+        let r = app.oneshot(Request::builder().uri("/public/icon.png").body(axum::body::Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(r.headers()["cache-control"], "public, max-age=86400");
+    }
 
     #[tokio::test]
     async fn headers_and_cache() {

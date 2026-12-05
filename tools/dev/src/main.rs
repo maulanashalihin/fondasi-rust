@@ -470,6 +470,34 @@ fn cmd_css(root: &Path) -> i32 {
     }
 }
 
+/// Bundle entries for `just js`, relative to web/assets and web/static:
+/// app.js (always) plus every .ts/.tsx file in web/assets/ (each becomes
+/// web/static/<stem>.js). Sorted for a stable build order. A .ts entry
+/// whose stem collides with an earlier outfile (e.g. app.ts vs app.js)
+/// is skipped — don't name entries that way.
+fn js_entries(assets_dir: &Path) -> Vec<(String, String)> {
+    let mut out = vec![("app.js".to_string(), "app.js".to_string())];
+    if let Ok(rd) = fs::read_dir(assets_dir) {
+        let mut extra: Vec<String> = rd
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                let is_file = e.file_type().map(|t| t.is_file()).unwrap_or(false);
+                (is_file && (n.ends_with(".ts") || n.ends_with(".tsx"))).then_some(n)
+            })
+            .collect();
+        extra.sort();
+        for n in extra {
+            let stem = n.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| n.clone());
+            let outfile = format!("{stem}.js");
+            if !out.iter().any(|(_, o)| o == &outfile) {
+                out.push((n, outfile));
+            }
+        }
+    }
+    out
+}
+
 fn cmd_js(root: &Path) -> i32 {
     let es = match ensure_esbuild(root) {
         Ok(e) => e,
@@ -478,27 +506,42 @@ fn cmd_js(root: &Path) -> i32 {
             return 1;
         }
     };
-    // Bundle ESM (relative vendor imports resolve, like Go's esbuild API).
-    // Falls back to a plain copy when bundling fails so a bundler edge
-    // never blocks dev (mirrors Go bundleJS).
-    let st = Command::new(&es)
-        .args([
-            "web/assets/app.js",
-            "--bundle",
-            "--minify",
-            "--platform=browser",
-            "--target=es2017",
-            "--outfile=web/static/app.js",
-        ])
-        .current_dir(root)
-        .status();
-    match st {
-        Ok(s) if s.success() => {}
-        _ => {
-            println!("esbuild fallback to copy");
-            if fs::copy(root.join("web/assets/app.js"), root.join("web/static/app.js")).is_err() {
-                println!("js: copy fallback failed");
-                return 1;
+    let need_npm_hint = !root.join("web/assets/node_modules").is_dir();
+    let mut built: Vec<String> = Vec::new();
+    for (src, out) in js_entries(&root.join("web/assets")) {
+        // Bundle ESM (relative vendor imports resolve; bare npm imports
+        // resolve via web/assets/node_modules after `npm install` there).
+        // Falls back to a plain copy when bundling fails so a bundler edge
+        // never blocks dev (mirrors Go bundleJS).
+        let st = Command::new(&es)
+            .args([
+                format!("web/assets/{src}"),
+                "--bundle".to_string(),
+                "--minify".to_string(),
+                "--platform=browser".to_string(),
+                "--target=es2017".to_string(),
+                format!("--outfile=web/static/{out}"),
+            ])
+            .current_dir(root)
+            .status();
+        match st {
+            Ok(s) if s.success() => built.push(out),
+            _ => {
+                if need_npm_hint {
+                    println!("js: bundling web/assets/{src} failed and web/assets/node_modules is missing — if it imports npm packages, run `npm install` in web/assets first (see web/assets/package.json)");
+                }
+                if src == "app.js" {
+                    println!("esbuild fallback to copy");
+                    if fs::copy(root.join("web/assets/app.js"), root.join("web/static/app.js"))
+                        .is_err()
+                    {
+                        println!("js: copy fallback failed");
+                        return 1;
+                    }
+                    built.push(out);
+                } else {
+                    println!("js: web/assets/{src} skipped (esbuild failed)");
+                }
             }
         }
     }
@@ -507,7 +550,8 @@ fn cmd_js(root: &Path) -> i32 {
         println!("js: theme.js copy failed");
         return 1;
     }
-    println!("js: web/static/app.js + theme.js rebuilt");
+    built.push("theme.js".to_string());
+    println!("js: rebuilt {}", built.join(", "));
     0
 }
 
@@ -997,6 +1041,32 @@ mod tests {
         fs::write(&p, "a\nb\nc\nd\n").unwrap();
         assert_eq!(last_lines(&p, 2), vec!["c".to_string(), "d".to_string()]);
         assert!(last_lines(&dir.join("missing"), 2).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn js_entries_convention() {
+        // app.js always first; every root .ts/.tsx becomes <stem>.js;
+        // stem collisions and non-entry files are skipped; missing dir
+        // still yields just app.js.
+        let dir = std::env::temp_dir().join(format!("fondasi-dev-js-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(super::js_entries(&dir), vec![("app.js".to_string(), "app.js".to_string())]);
+        for n in ["editor.ts", "admin.tsx", "app.ts", "note.txt", "theme.js"] {
+            fs::write(dir.join(n), "x").unwrap();
+        }
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        fs::write(dir.join("sub/nested.ts"), "x").unwrap();
+        let got = super::js_entries(&dir);
+        assert_eq!(
+            got,
+            vec![
+                ("app.js".to_string(), "app.js".to_string()),
+                ("admin.tsx".to_string(), "admin.js".to_string()),
+                ("editor.ts".to_string(), "editor.js".to_string()),
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

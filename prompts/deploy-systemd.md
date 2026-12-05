@@ -100,24 +100,30 @@ Steps:
    ssh <ssh> 'md5sum /tmp/APP_NAME-server'   # must match the step 5 hash
    ```
    Then sync the WHOLE static dir (never single files — hashed assets
-   travel as a set with `manifest.json`):
+   travel as a set with `manifest.json`), PLUS the public dir right after
+   (same rule — images travel as a set; the two syncs are one package,
+   never update one without the other):
    - macOS / Linux (macOS ships rsync; minimal Linux may need
      `sudo apt install -y rsync` first):
      ```
      rsync -az web/static/ <ssh>:/tmp/APP_NAME-web-static/
+     rsync -az web/public/ <ssh>:/tmp/APP_NAME-web-public/
      ```
    - Windows (PowerShell — no native rsync; `scp` ships with Windows):
      ```
      scp -r web/static/ <ssh>:/tmp/APP_NAME-web-static/
+     scp -r web/public/ <ssh>:/tmp/APP_NAME-web-public/
      ```
    then on the server:
    ```
    sudo cp /tmp/APP_NAME-server /opt/APP_NAME/server
    sudo cp -r /tmp/APP_NAME-web-static/. /opt/APP_NAME/web/static/
+   sudo cp -r /tmp/APP_NAME-web-public/. /opt/APP_NAME/web/public/
    sudo chown APP_NAME:APP_NAME /opt/APP_NAME/server
    sudo chown -R APP_NAME:APP_NAME /opt/APP_NAME/web/static
+   sudo chown -R APP_NAME:APP_NAME /opt/APP_NAME/web/public
    sudo chmod 755 /opt/APP_NAME/server
-   sudo rm -rf /tmp/APP_NAME-server /tmp/APP_NAME-web-static
+   sudo rm -rf /tmp/APP_NAME-server /tmp/APP_NAME-web-static /tmp/APP_NAME-web-public
    ```
    No rebuild on the server, no toolchain needed there.
 7. Ask the user for the env values FIRST — do NOT silently default to

@@ -16,7 +16,7 @@ RUN mkdir -p src && echo 'fn main() {}' > src/main.rs \
 COPY src ./src
 RUN cargo build --release --locked \
   && cp target/release/fondasi-rust /server \
-  && chmod -R a+rX /server /app/web/static
+  && chmod -R a+rX /server /app/web/static /app/web/public
 
 # Debian slim: glibc for the gnu binary + CA certs + libssl for
 # lettre/reqwest TLS (SMTP + API mail drivers).
@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
   && rm -rf /var/lib/apt/lists
 COPY --from=build /server /server
 COPY --from=build /app/web/static /web/static
+COPY --from=build /app/web/public /web/public
 # Runs as non-root (mirrors fondasi Go UID 65532, so host data-dir
 # ownership works the same way). Migrations are embedded in the
 # binary — no /migrations dir needed.

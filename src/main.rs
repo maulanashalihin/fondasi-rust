@@ -59,6 +59,7 @@ async fn main() {
         cfg: Arc::new(cfg.clone()),
         mail: mail::new_sender(&cfg).into(),
         static_dir: "./web/static".to_string(),
+        public_dir: "./web/public".to_string(),
         started_at: std::time::Instant::now(),
     };
     // Async mail queue (drains jobs.mail in the background, 1s poll).
