@@ -485,6 +485,7 @@ fn cmd_css(root: &Path) -> i32 {
                 println!("css: web/static/app.css rebuilt");
             }
             write_css_memo(root);
+            clean_dev_assets(root);
             0
         }
         _ => {
@@ -535,6 +536,26 @@ fn css_fingerprint(root: &Path) -> String {
 fn write_css_memo(root: &Path) {
     let _ = fs::create_dir_all(root.join(".fondasi"));
     let _ = fs::write(root.join(".fondasi/css.hash"), css_fingerprint(root));
+}
+
+/// Dev serves PLAIN asset names (`assets::path` falls back when no manifest).
+/// A previous `cargo build --release` (incl. zig cross-compile for deploy)
+/// leaves `manifest.json` + `<name>.<hex>.<ext>` copies in web/static; without
+/// cleanup the dev server keeps rendering hashed URLs (stale after `just css`).
+/// Mirrors `build.rs` dev branch — belt-and-suspenders so a cached build
+/// script can never leak release hashes into dev.
+fn clean_dev_assets(root: &Path) {
+    let dir = root.join("web/static");
+    let _ = fs::remove_file(dir.join("manifest.json"));
+    if let Ok(rd) = fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            // hashed output = <name>.<hex>.<ext> (2+ dots); plain sources have one.
+            if n.matches('.').count() >= 2 {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
 }
 
 /// Rebuild app.css only when its inputs changed (see css_fingerprint).
@@ -632,6 +653,7 @@ fn cmd_js(root: &Path) -> i32 {
         return 1;
     }
     built.push("theme.js".to_string());
+    clean_dev_assets(root);
     println!("js: rebuilt {}", built.join(", "));
     0
 }
@@ -654,6 +676,7 @@ fn cmd_background(root: &Path, port: &str) -> i32 {
         println!("mkdir .fondasi: {e}");
         return 1;
     }
+    clean_dev_assets(root);
     if let Err(e) = ensure_watch() {
         println!("{e}");
         return 1;
@@ -737,6 +760,7 @@ fn cmd_run(root: &Path, port: &str) -> i32 {
     if cmd_guard(root, port) != 0 {
         return 1;
     }
+    clean_dev_assets(root);
     if let Err(e) = ensure_watch() {
         println!("{e}");
         return 1;
@@ -1173,5 +1197,29 @@ mod tests {
         assert_ne!(super::css_fingerprint(&dir), base2);
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(super::css_fingerprint(&dir), super::css_fingerprint(&dir));
+    }
+
+    #[test]
+    fn dev_assets_cleanup_removes_hash_and_manifest() {
+        // Stale release outputs (manifest + <name>.<hex>.<ext>) must go;
+        // plain build outputs stay.
+        let dir = std::env::temp_dir().join(format!("fondasi-dev-clean-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let static_dir = dir.join("web/static");
+        fs::create_dir_all(&static_dir).unwrap();
+        for n in ["app.css", "app.js", "theme.js", "favicon.svg"] {
+            fs::write(static_dir.join(n), "plain").unwrap();
+        }
+        for n in ["app.3ef9d4c44e4df052.css", "app.19922ca675701943.js", "manifest.json"] {
+            fs::write(static_dir.join(n), "stale").unwrap();
+        }
+        super::clean_dev_assets(&dir);
+        assert!(!static_dir.join("manifest.json").is_file());
+        assert!(!static_dir.join("app.3ef9d4c44e4df052.css").is_file());
+        assert!(!static_dir.join("app.19922ca675701943.js").is_file());
+        for n in ["app.css", "app.js", "theme.js", "favicon.svg"] {
+            assert!(static_dir.join(n).is_file());
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }

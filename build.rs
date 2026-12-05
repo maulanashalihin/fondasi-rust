@@ -12,6 +12,16 @@ fn main() {
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let dir = format!("{root}/web/static");
     let manifest_path = format!("{dir}/manifest.json");
+    // PROFILE switch (release <-> dev) must re-run this script, otherwise a
+    // release manifest + hashed copies survive into dev (stale hashed HTML)
+    // because cargo caches build-script output keyed by rerun-if-changed.
+    println!("cargo:rerun-if-env-changed=PROFILE");
+    // Track the manifest itself: dev and release keep separate script
+    // fingerprints, so without this neither notices when the other profile
+    // creates/deletes it (release manifest leaking into dev, or dev cleanup
+    // leaving release without hashes). Any create/delete flips the owning
+    // profile dirty and it re-runs (cleanup is idempotent — no loop).
+    println!("cargo:rerun-if-changed={dir}/manifest.json");
     println!("cargo:rerun-if-changed={dir}/app.css");
     println!("cargo:rerun-if-changed={dir}/app.js");
     println!("cargo:rerun-if-changed={dir}/theme.js");
@@ -21,9 +31,19 @@ fn main() {
     println!("cargo:rerun-if-changed=web/templates");
 
     // favicon.svg source of truth lives in web/assets/ (web/static holds
-    // only build outputs); refresh the plain copy every build so dev
-    // serving and release hashing never read a stale file.
-    let _ = std::fs::copy(format!("{root}/web/assets/favicon.svg"), format!("{dir}/favicon.svg"));
+    // only build outputs); refresh the plain copy when it changed so dev
+    // serving and release hashing never read a stale file. Conditional:
+    // an unconditional copy bumps mtime on every script re-run and
+    // cargo-watch would restart the server in a loop.
+    {
+        let src_path = format!("{root}/web/assets/favicon.svg");
+        let dst_path = format!("{dir}/favicon.svg");
+        let fresh = std::fs::read(&src_path).unwrap_or_default();
+        let same = std::fs::read(&dst_path).map(|old| old == fresh).unwrap_or(false);
+        if !same {
+            let _ = std::fs::write(&dst_path, fresh);
+        }
+    }
 
     if profile != "release" {
         // dev: make sure no hashed leftovers remain from a previous release build
