@@ -212,9 +212,26 @@ DB layer follows the [dulak](https://github.com/maulanashalihin/dulak) pattern
 
 ## Go vs Rust: which to pick?
 
-Same features, same `.env` names. Verdict from the full-app numbers
-below: Rust serves the real app faster and ships a smaller release
-binary; Go builds much faster and iterates quicker.
+Same features, same `.env` names, same deploy mechanics (Dec 2026):
+both cross-compile locally and upload hash-verified artifacts — no
+toolchain on the server — with sub-second measured swaps (see live
+update check below). From the full-app numbers below: Rust serves the
+real app faster and ships a smaller release binary; Go builds much
+faster and iterates quicker.
+
+### Starter scorecard (Dec 2026)
+
+| criterion | Go (`fondasi`) | Rust (`fondasi-rust`) | edge |
+|---|---|---|---|
+| Correctness & security | argon2id, CSRF/ratelimit/headers, auth E2E tested, CI green | same checklist, auth E2E tested, `cargo audit` in CI, CI green | Tie |
+| DX | `make dev-bg/status/logs`, air reload, scaffolder | `just dev-bg/status/logs`, watch reload, css-if-changed, scaffolder | Tie |
+| Operability | local `GOOS/GOARCH` build + hash-verified upload, 0.27s swap, <0.5s downtime measured | local zig build + hash-verified upload, 0.27s swap, <1s downtime measured, `server.prev` rollback live-tested | Tie (parity since Dec 2026) |
+| Frontend | templ + HTMX partials, hashed manifest + immutable cache, UX bar | askama + HTMX partials, hashed manifest + immutable cache, UX bar | Tie |
+| Performance | trivial endpoints tie; 18.4MB binary | SSR render ~1.4×; 10.9MB binary | Rust, slight |
+| Maintainability | sqlc codegen (fast query iteration); CI ~1 min | dulak hand-written queries (no codegen drift); CI ~9 min | Tradeoff |
+
+Bottom line: operations are at parity — pick by language and iteration
+style, not by checklist.
 
 ### Full-app benchmark (Dec 2026)
 
@@ -253,6 +270,26 @@ An earlier run also
 caught Go silently dropping ~95% of concurrent writes (SQLite pragmas landed on
 random pool connections only) — fixed via `_pragma` in the DSN, alongside a
 static-path traversal guard and write-error propagation in both apps.
+
+### Deploy parity + live update check (Dec 2026)
+
+Both repos now deploy the same way: cross-compile on your machine
+(Go: `GOOS/GOARCH`, pure-Go sqlite — no extra toolchain; Rust: rustls
++ zig wrappers), upload binary + `web/` + `migrations/` to `/tmp`,
+verify the hash, stop, keep `server.prev`, swap, start. Nothing is
+ever built on the server. Live-tested on the same VPS box:
+
+| | Go (`fondasi`) | Rust (`fondasi-rust`) |
+|---|---|---|
+| stop → start | 0.27s | 0.27s |
+| user-visible downtime | <0.5s (2 of 246 origin probes failed) | <1s (1 of 242 probes via Cloudflare failed) |
+| rollback | `server.prev` in prompt (mechanism live-tested on Rust) | `server.prev` live-tested |
+
+Quick perf spot-check the same day (release binaries, same Apple
+Silicon 10-core box, `wrk -t4 -c50 -d15s`, anon pages, empty DB —
+narrower than the full-app table above, read as confirmation not
+replacement): `/healthz` ~89k rps (Go) vs ~93k (Rust); `/` ~71k vs
+~101k. Same conclusion: trivial endpoints tie, SSR render favors Rust.
 
 Older micro-benchmarks ([best-framework](https://github.com/maulanashalihin/best-framework))
 point the same way: trivial endpoints tie, SSR render favors askama ~2.5x.
