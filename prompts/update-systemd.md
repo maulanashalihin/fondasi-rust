@@ -51,10 +51,13 @@ Steps:
    (`git rev-parse --short HEAD` on your machine) for the report.
 2. BACKUP FIRST:
    the app sets a 5s busy timeout, so a live backup is safe.
+   (`/etc/APP_NAME.env` is mode 600 and the DB dir is root-owned,
+   so every command here needs sudo — without it `DB` comes out
+   empty and the backup silently never happens.)
    ```
-   DB=$(grep DB_PATH /etc/APP_NAME.env | cut -d= -f2)
-   mkdir -p /var/backups
-   sqlite3 "$DB" ".backup /var/backups/APP_NAME-pre-$(date +%F-%H%M).db"
+   DB=$(sudo grep DB_PATH /etc/APP_NAME.env | cut -d= -f2)
+   sudo mkdir -p /var/backups
+   sudo sqlite3 "$DB" ".backup /var/backups/APP_NAME-pre-$(date +%F-%H%M).db"
    ```
    Keep max 3 pre-update backups; delete the oldest in the same cycle:
    `ls -1t /var/backups/APP_NAME-pre-* | tail -n +4 | xargs -r rm -f`.
