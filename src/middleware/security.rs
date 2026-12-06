@@ -46,10 +46,22 @@ static MINIMAL_HEADERS: LazyLock<Vec<(HeaderName, HeaderValue)>> = LazyLock::new
 /// and CSRF forms, so shared caches must not store them and the browser
 /// must not serve stale copies (a cached form carries a dead CSRF token).
 pub async fn security(req: Request, next: Next) -> Response {
+    let tls = super::https::is_tls(req.headers());
     let mut resp = next.run(req).await;
     let h = resp.headers_mut();
     for (k, v) in FULL_HEADERS.iter() {
         h.insert(k, v.clone());
+    }
+    // Pin this host to HTTPS once the browser has seen it over TLS.
+    // Exact host only: no includeSubDomains (subdomains under it are
+    // not guaranteed HTTPS) and no preload (reversible via max-age).
+    // Plain-HTTP responses never carry it (browsers would ignore it
+    // anyway), so dev/localhost stays unaffected.
+    if tls {
+        h.insert(
+            HeaderName::from_static("strict-transport-security"),
+            HeaderValue::from_static("max-age=31536000"),
+        );
     }
     // Default only: route-specific caching (e.g. immutable static assets)
     // wins when already set further down the stack.

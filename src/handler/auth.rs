@@ -128,13 +128,12 @@ async fn register_post(
     let uid = match created {
         Ok(id) => id,
         Err(_) => {
-            let b = templates::s(templates::RegisterT {
-                csrf: ctx.csrf.clone(), email: f.email.clone(),
-                email_err: "email already taken".into(),
-                password_err: String::new(), top: String::new(),
-                google_enabled: s.cfg.google_enabled(),
-            });
-            return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
+            // Anti-enumeration (same as forgot): identical response to the
+            // verification-on success path, so taken emails can't be probed.
+            // No session is created, no mail is sent.
+            let mut headers = HeaderMap::new();
+            mw::flash::set_flash(&mut headers, "info", "Account created — check your email to verify it.");
+            return redirect("/login", headers);
         }
     };
     if !s.cfg.require_email_verification {
@@ -393,6 +392,13 @@ async fn fetch_google_profile(access_token: &str) -> Result<GoogleProfile, Strin
     let email = email.trim().to_string();
     if id.is_empty() || email.is_empty() {
         return Err("google oauth: profile is missing id/email".into());
+    }
+    // Never link or create an account from an unverified Google email:
+    // without this, a Google account holding someone else's address
+    // could take over their fondasi account via find_or_create_google.
+    let verified = data.get("verified_email").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !verified {
+        return Err("google oauth: email is not verified".into());
     }
     let mut name = data
         .get("name")
@@ -955,7 +961,7 @@ mod tests {
 
     #[tokio::test]
     async fn register_validation_and_taken() {
-        let (app, _state, _tmp) = test_app(true);
+        let (app, state, _tmp) = test_app(true);
         let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=&password=password123")).await;
         assert!(s == StatusCode::OK && b.contains("email required"), "{b}");
         let (s, _, b) = req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=v%40t.id&password=short")).await;
@@ -963,9 +969,21 @@ mod tests {
         let (s, _, _) =
             req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=dup%40t.id&password=password123")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        let (s, _, b) =
-            req(&app, "POST", "/register", &mut Jar(HashMap::new()), Some("email=dup%40t.id&password=password123")).await;
-        assert!(s == StatusCode::OK && b.contains("already taken"), "{b}");
+        // duplicate -> same response as success (anti-enumeration):
+        // SEE_OTHER to /login, no second user, same flash as success.
+        let mut dup_jar = Jar(HashMap::new());
+        let (s, h, _) =
+            req(&app, "POST", "/register", &mut dup_jar, Some("email=dup%40t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/login");
+        let pool = state.pool.clone();
+        let n: i64 = db::blocking(&pool, |c| {
+            c.query_row("SELECT COUNT(*) FROM users WHERE email='dup@t.id'", [], |r| r.get(0))
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 1);
+        assert!(dup_jar.0.contains_key("fondasi_flash"), "duplicate must set the success flash");
     }
 
     #[tokio::test]
@@ -1144,6 +1162,64 @@ mod tests {
             req(&app, "POST", "/verify-resend", &mut Jar(HashMap::new()), Some("email=a%40t.id")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert_eq!(h.get(header::LOCATION).unwrap(), "/");
+    }
+    #[tokio::test]
+    async fn force_https_redirects_html_not_machine() {
+        use tower::ServiceExt;
+        // https BASE_URL: HTML over plain HTTP -> 307 to the https
+        // equivalent, machine endpoints stay 200 (polls + edge fetches).
+        let (_app, state, _tmp) = test_app(true);
+        let mut cfg = (*state.cfg).clone();
+        cfg.base_url = "https://example.com".into();
+        let https_state = super::super::AppState {
+            pool: state.pool.clone(),
+            cfg: std::sync::Arc::new(cfg),
+            mail: state.mail.clone(),
+            static_dir: state.static_dir.clone(),
+            public_dir: state.public_dir.clone(),
+            started_at: std::time::Instant::now(),
+        };
+        let app = super::super::router(https_state);
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder().uri("/login").header("host", "example.com").body(Body::empty()).unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(resp.headers()[axum::http::header::LOCATION], "https://example.com/login");
+        for uri in ["/healthz", "/static/app.js"] {
+            let resp = app
+                .clone()
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        }
+        // https request: no redirect, HSTS pinned on the exact host.
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/login")
+                    .header("host", "example.com")
+                    .header("x-forwarded-proto", "https")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get("strict-transport-security").unwrap(), "max-age=31536000");
+        // Default http BASE_URL never redirects.
+        let (plain_app, _, _tmp2) = test_app(true);
+        let _keep = _tmp2;
+        let resp = plain_app
+            .oneshot(Request::builder().uri("/login").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }
 
@@ -1384,7 +1460,7 @@ mod oauth_tests {
 
     #[tokio::test]
     async fn google_callback_success_creates_verified_user() {
-        let _env = stub_google(r#"{"id":"g123","email":"GUser@Example.com","name":"G User"}"#).await;
+        let _env = stub_google(r#"{"id":"g123","email":"GUser@Example.com","name":"G User","verified_email":true}"#).await;
         let mut t = testsupport::T::new(true);
         enable_google(&mut t);
         let state = start_oauth(&mut t).await;
@@ -1409,7 +1485,7 @@ mod oauth_tests {
 
     #[tokio::test]
     async fn google_repeat_login_no_duplicate() {
-        let _env = stub_google(r#"{"id":"g1","email":"r@t.id","name":"R"}"#).await;
+        let _env = stub_google(r#"{"id":"g1","email":"r@t.id","name":"R","verified_email":true}"#).await;
         let mut t = testsupport::T::new(true);
         enable_google(&mut t);
         for _ in 0..2 {
@@ -1424,7 +1500,7 @@ mod oauth_tests {
 
     #[tokio::test]
     async fn google_links_by_email() {
-        let _env = stub_google(r#"{"id":"g999","email":"link@t.id","name":"Link User"}"#).await;
+        let _env = stub_google(r#"{"id":"g999","email":"link@t.id","name":"Link User","verified_email":true}"#).await;
         let mut t = testsupport::T::login("link@t.id").await;
         enable_google(&mut t);
         let state = start_oauth(&mut t).await;
@@ -1438,8 +1514,28 @@ mod oauth_tests {
     }
 
     #[tokio::test]
+    async fn google_callback_rejects_unverified_email() {
+        let _env = stub_google(r#"{"id":"g-unv","email":"unverified@t.id","name":"Unv","verified_email":false}"#).await;
+        let mut t = testsupport::T::new(true);
+        enable_google(&mut t);
+        let state = start_oauth(&mut t).await;
+        let (s, h, _) = t.get_full(&format!("/auth/google/callback?code=c&state={state}")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/login");
+        let (s, b) = t.get("/login").await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("Google sign-in failed"), "{b}");
+        // No account created, no session started.
+        let n: i64 = testsupport::q(&t.state, "SELECT COUNT(*) FROM users WHERE email='unverified@t.id'").await;
+        assert_eq!(n, 0);
+        let (s, _, _) = t.get_full("/todos").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        unstub_google();
+    }
+
+    #[tokio::test]
     async fn google_rejects_conflicting_link() {
-        let _env = stub_google(r#"{"id":"g-new","email":"clash@t.id","name":"Clash"}"#).await;
+        let _env = stub_google(r#"{"id":"g-new","email":"clash@t.id","name":"Clash","verified_email":true}"#).await;
         let mut t = testsupport::T::new(true);
         enable_google(&mut t);
         let pool = t.state.pool.clone();

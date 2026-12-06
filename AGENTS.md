@@ -24,7 +24,7 @@ src/mail.rs        # drivers: log | smtp | resend | cloudflare
 src/validate.rs    # form shape: Errors map, Required/IsEmail/MinLen/MaxLen + Register/LoginFormat/PasswordChange/Todo/Note
 src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in dev
 src/templates.rs   # Ctx + askama template structs (one per page/partial)
-src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true)
+src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true) + https (force_https 307 redirect + HSTS, only when BASE_URL is https)
 src/handler/       # one file per domain: auth, todos, notes, admin (role-gated), errors (+ testsupport for tests)
 migrations/        # rusqlite_migration: 00001_name.sql, one table per file, one M::up entry per file in src/db.rs
 web/assets/       # ALL hand sources, edited: input.css + app.js (entry, always bundled) + *.ts/*.tsx (each becomes web/static/<stem>.js) + theme.js (sync pre-paint, never bundled) + favicon.svg (hashed by build.rs) + package.json (npm deps, optional) + vendor/ (single-file libs, relative import)
@@ -61,12 +61,12 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - Register/login/logout: `fondasi_session` cookie, `Secure` only when prod + direct TLS/proxy `X-Forwarded-Proto: https`.
 - Email verification on by default (`REQUIRE_EMAIL_VERIFICATION=false` = auto-login). 24-hour single-use token; login is blocked until verified.
 - Forgot always succeeds (anti-enumeration); SHA256 reset token, 1h expiry, single-use; password change = delete all sessions.
-- CSRF active ONLY in prod (`enforce` flag); test prod via app env=prod + expect 400.
+- CSRF active except in dev (`enforce` flag); test prod via app env=prod + expect 400.
 - Rate limit: 20 req/min per IP on auth routes (anti login brute-force). Behind Cloudflare/Caddy set `TRUST_PROXY=true` so the real client IP (`CF-Connecting-IP`) is used — otherwise all users share the proxy's bucket. Never trust proxy headers on direct hits (spoofable).
 
 ## Forms, CSRF, flash (required for every new page)
 
-- Every `method=POST` `<form>` MUST include `<input type="hidden" name="csrf_token" value="{{ csrf }}"/>` (prod rejects without it → 400). Bare `hx-post` buttons without a form must send the `x-csrf-token` header instead (the token is exposed via `<meta name="csrf-token">` in layout).
+- Every `method=POST` `<form>` MUST include `<input type="hidden" name="csrf_token" value="{{ csrf }}"/>` (rejected without it → 400, except in dev). Bare `hx-post` buttons without a form must send the `x-csrf-token` header instead (the token is exposed via `<meta name="csrf-token">` in layout).
 - New pages build `templates::Ctx { title, desc, user, csrf, flash }` and render with `templates::page(&ctx, body)`; handlers get all of it from the `Ctx` extractor (`user`/`csrf`/`flash` + headers for cookies and TLS detection).
 - Validation lives in `src/validate.rs` (`Errors` map + `Required`/`IsEmail`/`MinLen`/`MaxLen` + `Register`/`LoginFormat`/`PasswordChange`/`Todo`/`Note`). Handlers validate shape first, then DB. Auth pages use per-field errors (`email_err`/`password_err` + `top`) so input is preserved and errors show inline with `aria-invalid` + `role=alert`. HTMX failures return 200 + `@ErrorFragment`-style fragment (`ErrorFragmentT`), never a bare 4xx (htmx ignores 4xx silently). With `ENABLE_JSON_API` + `Accept: application/json`, mutations return JSON (`422 {"error"}` on validation).
 - Read-once messages: `mw::flash::set_flash(&mut headers, "success"|"error"|"info", msg)` BEFORE redirect; rendered automatically by the flash block in layout. Never pass messages via query params.

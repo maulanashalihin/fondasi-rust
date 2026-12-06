@@ -42,6 +42,7 @@ impl AppState {
         db::migrate(&pool);
         let mut cfg = Config::load();
         cfg.env = "dev".into();
+        cfg.base_url = "http://test".into();
         cfg.email_driver = "log".into();
         cfg.require_email_verification = verify;
         let mail: Arc<dyn mail::Sender> = new_log_sender();
@@ -116,7 +117,10 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
 /// no session, minimal security headers) and `html` (everything else,
 /// full stack: flash + session + CSRF + full CSP).
 pub fn router(state: AppState) -> Router {
-    let enforce_csrf = state.cfg.env == "prod";
+    // CSRF: on by default (fail closed). Only env=dev disables it for
+    // local curl/HTMX convenience — any other value (prod, staging,
+    // typo) gets enforcement.
+    let enforce_csrf = state.cfg.env != "dev";
     let rl = mw::ratelimit::RateLimit::new(20).with_trust_proxy(state.cfg.trust_proxy);
     let machine = Router::new()
         .route("/healthz", get(healthz))
@@ -136,6 +140,11 @@ pub fn router(state: AppState) -> Router {
         .route("/admin", get(admin::page))
         .route_layer(middleware::from_fn(require_auth))
         .route_layer(middleware::from_fn(require_role));
+    // HTTP->HTTPS redirect first (outermost): plain-HTTP public traffic
+    // goes to https:// (only when BASE_URL says the public URL is HTTPS)
+    // before any session/flash DB work runs. Machine endpoints above
+    // stay HTTP.
+    let https_only = state.cfg.base_url.starts_with("https://");
     let html = Router::new()
         .route("/", get(home))
         .merge(auth::routes().route_layer(middleware::from_fn_with_state(
@@ -149,7 +158,8 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(mw::flash::load_flash))
         .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
         .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
-        .layer(middleware::from_fn(mw::security::security));
+        .layer(middleware::from_fn(mw::security::security))
+        .layer(middleware::from_fn_with_state(https_only, mw::https::force_https));
     Router::new().merge(machine).merge(html).with_state(state)
 }
 

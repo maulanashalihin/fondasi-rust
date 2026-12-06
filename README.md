@@ -239,14 +239,14 @@ Stay safe:
 
 Everything below works out of the box and is covered by tests:
 
-- Auth: register / login (remember-me 90d) / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`) + Google OAuth register-or-login (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, button hidden when unset; OAuth users are auto-verified and can set a password later via forgot-password) + per-field validation errors preserved across renders
+- Auth: register / login (remember-me 90d) / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`) + Google OAuth register-or-login (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, button hidden when unset; OAuth users are auto-verified (unverified Google emails are rejected) and can set a password later via forgot-password) + per-field validation errors preserved across renders
 - Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (FTS5 prefix + `LIKE` fallback, edit page) + opt-in JSON API (`ENABLE_JSON_API` + `Accept: application/json`)
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages; roles + `/admin` overview
 - Async mail queue (1s poller, poison-drop) + `just backup` snapshots (`VACUUM INTO` + gzip + prune, S3 hint, `litestream.example.yml` for replication)
 - Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
 - Type-checked `askama` templates + shared layout, 404/500 pages
 - Tailwind CSS + esbuild via auto-downloaded CLI binaries, hashed-asset `manifest.json` + immutable cache for prod (hashed JS/CSS), 1-day shared cache for `/public` images, plain names in dev
-- Security headers (CSP, nosniff, framing, referrer) + per-IP rate limiting on auth + graceful shutdown
+- Security headers (CSP, HSTS on HTTPS, nosniff, framing, referrer) + HTTP→HTTPS 307 redirect when `BASE_URL` is `https://` + per-IP rate limiting on auth + graceful shutdown
 - Tested: `cargo test` (auth + verification E2E, prod CSRF, purge, todos/notes CRUD) + `cargo clippy -- -D warnings` + coverage on Codecov (99% line coverage, public badge)
 - Dev manager: auto-reload via cargo watch, lock file `.fondasi/dev.json`
 
@@ -265,7 +265,7 @@ Same fondasi DX and auth flows as the Go version, rebuilt on Rust:
 | modernc/sqlite + sqlc + goose | rusqlite (bundled) + r2d2 pool + rusqlite_migration (embedded) |
 | templ | askama (compiled, type-checked) |
 | argon2id | argon2 (RustCrypto, same PHC `$argon2id$v=19$m=65536,t=3,p=1`) |
-| nosurf CSRF | Double-Submit-Cookie middleware (prod only) |
+| nosurf CSRF | Double-Submit-Cookie middleware (on, except `APP_ENV=dev`) |
 | session cookie | same `fondasi_session` semantics (HttpOnly, SameSite, Secure iff prod + TLS/proxy) |
 | mail log/smtp/resend/cloudflare | lettre (SMTP) + reqwest (APIs) |
 | slog JSON | tracing + JSON subscriber in prod |
@@ -365,7 +365,7 @@ Same names as fondasi Go (`.env` files are interchangeable):
 |---|---|---|
 | `PORT` | `8081` | listen port |
 | `DB_PATH` | `./data/app.db` | SQLite file (WAL) |
-| `BASE_URL` | `http://localhost:8081` | used in email links |
+| `BASE_URL` | `http://localhost:8081` | used in email links; `https://` also turns on the HTTP→HTTPS redirect + HSTS |
 | `APP_ENV` | `dev` | `prod` enables CSRF + Secure cookies |
 | `EMAIL_DRIVER` | `log` | `log` \| `smtp` \| `resend` \| `cloudflare` |
 | `REQUIRE_EMAIL_VERIFICATION` | `true` | `false` = register logs straight in |
