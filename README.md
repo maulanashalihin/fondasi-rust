@@ -66,12 +66,14 @@ in year two.
 **Option A — installer (recommended):**
 
 ```sh
-cargo install --git https://github.com/maulanashalihin/fondasi-rust fondasi-new
+curl -fsSL https://fondasi.dev/rust/install.sh | sh
 fondasi-new my-app
 cd my-app && just dev   # → http://localhost:8081
 ```
 
-Tracks latest `main` (reproducible pin available: add `--tag vX.Y.Z`).
+Installs Rust (via rustup, if missing), `just`, and `fondasi-new`.
+Tracks latest `main` (reproducible pin available:
+`curl -fsSL https://fondasi.dev/rust/install.sh | sh -s -- --tag vX.Y.Z`).
 `main` stays shippable: every push runs the full suite plus a scaffold
 smoke test in CI, so installing from HEAD is safe. Already installed once?
 Refresh it with `cargo install --force --git https://github.com/maulanashalihin/fondasi-rust fondasi-new`.
