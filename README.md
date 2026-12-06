@@ -113,9 +113,13 @@ build outputs) that a manual clone keeps.
   (`cargo install just`, `brew install just`,
   Windows: `winget install Casey.Just` or `scoop install just`) — optional but recommended;
   without it, run `cargo run -p fondasi-dev -- <cmd>` directly
-- Windows only: [Build Tools for Visual Studio 2022](https://visualstudio.microsoft.com/downloads/)
-  with the “Desktop development with C++” workload (provides the `link.exe` linker Rust needs).
-  `just` recipes run in PowerShell directly — no Git Bash required.
+- Windows: use **WSL2** (recommended — same Linux flow as above, and local
+  builds match the deploy target, so no cross-compilation needed):
+  one-time in PowerShell → `wsl --install -d Ubuntu`, then run the
+  installer inside it. Native Windows works too but needs
+  [Build Tools for Visual Studio 2022](https://visualstudio.microsoft.com/downloads/)
+  with the “Desktop development with C++” workload (provides the `link.exe`
+  linker Rust needs); `just` recipes run in PowerShell directly — no Git Bash required.
 
 `cargo-watch` (auto-reload) and the tailwind binary are auto-installed/
 auto-downloaded by the dev manager on first use — nothing to do manually.
