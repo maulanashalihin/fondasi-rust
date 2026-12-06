@@ -66,17 +66,17 @@ in year two.
 **Option A — installer (recommended):**
 
 ```sh
-curl -fsSL https://fondasi.dev/rust/install.sh | sh
-fondasi-new my-app
+curl -fsSL https://fondasi.dev/install.sh | sh -s -- --rust
+fondasi new rust my-app
 cd my-app && just dev   # → http://localhost:8081
 ```
 
-Installs Rust (via rustup, if missing), `just`, and `fondasi-new`.
-Tracks latest `main` (reproducible pin available:
-`curl -fsSL https://fondasi.dev/rust/install.sh | sh -s -- --tag vX.Y.Z`).
+One command installs Rust (via rustup, if missing), `just`, and `fondasi-new`,
+then drops you the `fondasi` helper (`setup`/`new`/`doctor`).
+Tracks latest `main` (reproducible pin available: add `-- --tag vX.Y.Z`).
 `main` stays shippable: every push runs the full suite plus a scaffold
-smoke test in CI, so installing from HEAD is safe. Already installed once?
-Refresh it with `cargo install --force --git https://github.com/maulanashalihin/fondasi-rust fondasi-new`.
+smoke test in CI, so installing from HEAD is safe. Refresh the scaffolder
+later with `fondasi setup --rust`.
 
 **Option B — GitHub template:** click **Use this template**, clone your
 copy, then:
@@ -85,6 +85,24 @@ copy, then:
 cp .env.example .env
 just dev   # → http://localhost:8081 (cargo watch reload)
 ```
+
+Use this template (not a plain `git clone`) when the code is yours to
+keep: you get your own repo with no fork relationship, ready to push —
+and the deploy flow assumes exactly that (your repo on GitHub, `deploy.env`
+pointing at your server). A raw `git clone` keeps `origin` pointed at the
+template, so pushes go nowhere useful.
+
+Just looking around (no GitHub account, no new repo)? This is enough to
+read, run, and test:
+
+```sh
+git clone https://github.com/maulanashalihin/fondasi-rust.git
+cd fondasi-rust && cp .env.example .env && just dev
+```
+
+Building a real app? Prefer Option A — the scaffolder also renames the
+crate and strips template-only tooling (`tools/new`, template lockfile,
+build outputs) that a manual clone keeps.
 
 ### what to install (one-time)
 
