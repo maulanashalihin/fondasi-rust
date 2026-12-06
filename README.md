@@ -20,6 +20,8 @@ HTMX/Alpine, rusqlite_migration migrations.
 Cross-compiled locally, hash-verified upload, measured 0.27s swap,
 instant rollback. No toolchain on the server.
 
+**Live demo: [https://demo-rust.fondasi.dev](https://demo-rust.fondasi.dev)** — log in with `demo@fondasi.dev` / `demo1234` (email verification is off on the demo so you can try instantly; it stays on by default).
+
 > **Safe for non-coders:** you never touch code — describe features in
 > words and your AI agent builds, tests, and deploys them. Start here:
 > [vibecoder guide](#vibecoder-guide-no-coding-needed).
