@@ -183,7 +183,7 @@ fn strip_template_outputs(root: &Path) {
 }
 
 fn print_usage() {
-    eprintln!("usage: fondasi-new [name] [--name <crate-name>]");
+    eprintln!("usage: fondasi-new [name] [--name <crate-name>] [--version]");
 }
 
 fn main() {
@@ -200,6 +200,9 @@ fn main() {
                     fail("flag --name needs a value");
                 }
             }
+        } else if a == "--version" || a == "-V" {
+            println!("fondasi-new {}", env!("CARGO_PKG_VERSION"));
+            return;
         } else if a.starts_with("--") {
             print_usage();
             fail(&format!("unknown flag {a:?}"));
