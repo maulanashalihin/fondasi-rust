@@ -65,6 +65,8 @@ in year two.
 
 **Option A — installer (recommended):**
 
+macOS & Linux:
+
 ```sh
 curl -fsSL https://fondasi.dev/install.sh | sh -s -- --rust
 fondasi new rust my-app
@@ -72,12 +74,33 @@ fondasi new rust my-app
 # or run it yourself: cd my-app && just dev   # → http://localhost:8081
 ```
 
-One command installs Rust (via rustup, if missing), `just`, and `fondasi-new`,
-then drops you the `fondasi` helper (`setup`/`new`/`doctor`).
-Tracks latest `main` (reproducible pin available: add `-- --tag vX.Y.Z`).
-`main` stays shippable: every push runs the full suite plus a scaffold
-smoke test in CI, so installing from HEAD is safe. Refresh the scaffolder
-later with `fondasi setup --rust`.
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://fondasi.dev/install.ps1 | iex"
+```
+
+then `fondasi new rust my-app` — same steps as above from there.
+
+One command installs the `fondasi` helper plus Rust (via rustup, if missing),
+`just`, and `fondasi-new`. Tracks latest `main` (reproducible pin available:
+add `-- --tag vX.Y.Z`). `main` stays shippable: every push runs the full
+suite plus a scaffold smoke test in CI, so installing from HEAD is safe.
+Refresh the scaffolder later with `fondasi setup --rust`.
+
+Full install guide (both OSes, verifying, updating, troubleshooting):
+[fondasi.dev/guides/installation](https://fondasi.dev/guides/installation).
+
+<details>
+<summary>What the installer does (and if something fails)</summary>
+
+- Installs only what's missing: Rust stable (via rustup), `just`, `fondasi-new`.
+- Needs `curl` + `git` already present; on Windows the ps1 installer works natively.
+- Verify anytime: `fondasi doctor`. Update the CLI itself: `fondasi self-update`.
+- `command not found` after install? Open a new terminal so `~/.local/bin`
+  (and `~/.cargo/bin`, or `%USERPROFILE%\.fondasi\bin` on Windows) land on
+  your `PATH`, or export them manually.
+</details>
 
 **Option B — GitHub template:** click **Use this template**, clone your
 copy, then:
@@ -115,8 +138,12 @@ build outputs) that a manual clone keeps.
   without it, run `cargo run -p fondasi-dev -- <cmd>` directly
 - Windows: use **WSL2** (recommended — same Linux flow as above, and local
   builds match the deploy target, so no cross-compilation needed):
-  one-time in PowerShell → `wsl --install -d Ubuntu`, then run the
-  installer inside it. Native Windows works too but needs
+  Easiest entry — paste this in PowerShell and it sets everything up
+  (installs WSL2 + Ubuntu if needed, then runs the Linux installer):
+  `powershell -ExecutionPolicy Bypass -c "irm https://fondasi.dev/install.ps1 | iex"`
+  Prefer it manual? One-time in PowerShell → `wsl --install -d Ubuntu`,
+  then run the `install.sh` one-liner inside Ubuntu.
+  Native Windows works too but needs
   [Build Tools for Visual Studio 2022](https://visualstudio.microsoft.com/downloads/)
   with the “Desktop development with C++” workload (provides the `link.exe`
   linker Rust needs); `just` recipes run in PowerShell directly — no Git Bash required.
