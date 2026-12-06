@@ -89,7 +89,7 @@ suite plus a scaffold smoke test in CI, so installing from HEAD is safe.
 Refresh the scaffolder later with `fondasi setup --rust`.
 
 Full install guide (both OSes, verifying, updating, troubleshooting):
-[fondasi.dev/guides/installation](https://fondasi.dev/guides/installation).
+[maulanashalihin/fondasi-cli](https://github.com/maulanashalihin/fondasi-cli).
 
 <details>
 <summary>What the installer does (and if something fails)</summary>
