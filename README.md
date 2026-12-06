@@ -68,7 +68,8 @@ in year two.
 ```sh
 curl -fsSL https://fondasi.dev/install.sh | sh -s -- --rust
 fondasi new rust my-app
-cd my-app && just dev   # → http://localhost:8081
+# open my-app in your AI agent and say "run the dev server"
+# or run it yourself: cd my-app && just dev   # → http://localhost:8081
 ```
 
 One command installs Rust (via rustup, if missing), `just`, and `fondasi-new`,
