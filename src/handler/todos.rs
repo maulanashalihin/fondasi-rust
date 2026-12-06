@@ -170,9 +170,9 @@ mod tests {
         let (s, _, _) = t.post(&format!("/todos/{id}/toggle"), "").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert_eq!(testsupport::q::<i64>(&t.state, &format!("SELECT done FROM todos WHERE id={id}")).await, 1);
-        // undo button appears
+        // undo button appears (undo arrow icon, pressed state)
         let (s, b) = t.get("/todos").await;
-        assert!(s == StatusCode::OK && b.contains('↩'), "{b}");
+        assert!(s == StatusCode::OK && b.contains("aria-pressed=\"true\""), "{b}");
         // HTMX toggle returns the partial with flipped state
         let (s, b) = t.hx_post(&format!("/todos/{id}/toggle"), "").await;
         assert!(s == StatusCode::OK && b.contains('✓') && !b.contains("<html"), "{b}");

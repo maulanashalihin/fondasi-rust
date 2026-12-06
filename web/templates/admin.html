@@ -1,10 +1,19 @@
-<h1 class="text-2xl font-bold tracking-tight dark:text-white">admin</h1>
-<p class="mt-2 text-sm text-gray-600 dark:text-gray-400">users: {{ total_users }} · queue depth: {{ queue_depth }}</p>
-<p class="mt-2 text-sm text-gray-600 dark:text-gray-400">Promote the first admin via SQL: <code>UPDATE users SET role='admin' WHERE email='you@example.com';</code> then re-login.</p>
-<ul class="mt-4 flex flex-col gap-2">
-{% for x in users %}<li class="flex items-center gap-2 rounded-lg border border-gray-200 bg-white p-2 text-sm shadow-sm dark:border-gray-700 dark:bg-gray-900">
-<span class="flex-1 truncate">{{ x.email }}</span>
-<span class="rounded-full border border-gray-200 px-2 py-0.5 text-xs dark:border-gray-700">{{ x.role }}</span>
-{% if x.verified %}<span class="text-xs text-green-700 dark:text-green-400">verified</span>{% else %}<span class="text-xs text-gray-500 dark:text-gray-400">unverified</span>{% endif %}
+<section class="mt-2 sm:mt-4">
+<div><h1 class="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl dark:text-white">admin</h1>
+<p class="mt-1 text-sm leading-relaxed text-gray-600 dark:text-gray-400">users, roles, and mail queue health.</p></div>
+<div class="mt-4 grid gap-2 sm:grid-cols-2">
+<div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900"><p class="text-xs font-medium tracking-wide text-gray-500 uppercase dark:text-gray-400">total users</p><p class="mt-1 text-2xl font-bold tabular-nums tracking-tight text-gray-900 dark:text-white">{{ total_users }}</p></div>
+<div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900"><p class="text-xs font-medium tracking-wide text-gray-500 uppercase dark:text-gray-400">mail queue depth</p><p class="mt-1 text-2xl font-bold tabular-nums tracking-tight text-gray-900 dark:text-white">{{ queue_depth }}</p></div>
+</div>
+<div class="mt-2 overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
+<div class="border-b border-gray-100 bg-gray-50/60 px-4 py-3 dark:border-gray-800 dark:bg-gray-900"><p class="text-xs leading-relaxed text-gray-600 dark:text-gray-400">promote the first admin via SQL, then re-login:</p><code class="mt-1.5 block overflow-x-auto rounded-lg border border-gray-200 bg-white px-2.5 py-2 font-mono text-xs whitespace-nowrap text-gray-800 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-200">UPDATE users SET role='admin' WHERE email='you@example.com';</code></div>
+<ul class="flex flex-col divide-y divide-gray-100 dark:divide-gray-800">
+{% for x in users %}<li class="flex items-center gap-3 px-4 py-2.5">
+<span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400" aria-hidden="true"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="8" r="3.5"/><path stroke-linecap="round" d="M4.5 19.5c1.2-3.3 4-5 7.5-5s6.3 1.7 7.5 5"/></svg></span>
+<span class="min-w-0 flex-1 truncate text-sm font-medium text-gray-900 dark:text-gray-100">{{ x.email }}</span>
+<span class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium {% if x.role == "admin" %}bg-gray-900 text-white dark:bg-white dark:text-black{% else %}border border-gray-200 bg-white text-gray-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400{% endif %}">{{ x.role }}</span>
+{% if x.verified %}<span class="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-green-700 dark:text-green-400"><span class="h-1.5 w-1.5 rounded-full bg-green-500" aria-hidden="true"></span>verified</span>{% else %}<span class="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400"><span class="h-1.5 w-1.5 rounded-full bg-gray-300 dark:bg-gray-600" aria-hidden="true"></span>unverified</span>{% endif %}
 </li>{% endfor %}
 </ul>
+</div>
+</section>

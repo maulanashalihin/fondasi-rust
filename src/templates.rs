@@ -151,6 +151,12 @@ pub struct NoteEditT {
     pub body: String,
 }
 
+#[derive(Template)]
+#[template(path = "notes_new.html")]
+pub struct NoteNewT {
+    pub csrf: String,
+}
+
 #[derive(Clone, serde::Serialize)]
 pub struct NoteItem {
     pub id: i64,

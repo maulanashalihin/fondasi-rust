@@ -32,7 +32,8 @@
 	display: none !important;
 }
 
-/* htmx loading indicators: hidden until their request starts. */
+/* htmx loading indicators: hidden until their request starts.
+   Forms below use a block-level hint row, so show as block when active. */
 .htmx-indicator {
 	display: none;
 }
@@ -40,11 +41,33 @@
 .htmx-request.htmx-indicator {
 	display: inline;
 }
+form.htmx-request .htmx-indicator {
+	display: block;
+}
+
+#global-loading.htmx-request,
+#global-loading.htmx-request.htmx-indicator {
+	display: inline-flex;
+}
 
 @layer base {
 	/* Tailwind v4 preflight sets buttons to cursor:default.
 	   Restore the pointer affordance (disabled keeps default). */
 	button:not(:disabled) {
 		cursor: pointer;
+	}
+
+	::selection {
+		background: var(--color-gray-900);
+		color: #fff;
+	}
+	.dark ::selection {
+		background: #fff;
+		color: #000;
+	}
+
+	/* Optical: keep text rendering crisp for the tight-tracking headings. */
+	h1 {
+		text-rendering: optimizeLegibility;
 	}
 }

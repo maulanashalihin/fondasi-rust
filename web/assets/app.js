@@ -7,6 +7,20 @@ document.addEventListener("htmx:configRequest", function (e) {
 
 // Theme toggle (progressive enhancement: initial theme already set sync by
 // theme.js, so a missing/deferred app.js never breaks first paint).
+// Modal focus trap: keep Tab cycling inside the given container.
+// Wired via `@keydown.tab.prevent="__fondasiTrap($el, $event)"` so no
+// inline script is needed (CSP-safe).
+window.__fondasiTrap = function (container, e) {
+  var f = Array.prototype.slice
+    .call(container.querySelectorAll("input:not([disabled]),textarea:not([disabled]),button:not([disabled])"))
+    .filter(function (el) {
+      return el.offsetParent !== null;
+    });
+  if (!f.length) return;
+  var i = f.indexOf(document.activeElement);
+  var n = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : i === -1 || i === f.length - 1 ? 0 : i + 1;
+  f[n].focus();
+};
 (function () {
   function bind() {
     var b = document.getElementById("theme-toggle");

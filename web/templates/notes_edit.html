@@ -1,10 +1,15 @@
-<h1 class="text-2xl font-bold tracking-tight dark:text-white">edit note</h1>
-<form method="POST" action="/notes/{{ id }}" class="mt-4 flex flex-col gap-2">
+<div class="mx-auto mt-2 w-full max-w-xl sm:mt-4">
+<div class="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6 dark:border-gray-800 dark:bg-gray-900">
+<h1 class="text-xl font-bold tracking-tight text-gray-900 dark:text-white">edit note</h1>
+<p class="mt-1 text-sm leading-relaxed text-gray-600 dark:text-gray-400">changes save when you hit save below.</p>
+<form method="POST" action="/notes/{{ id }}" class="mt-5 flex flex-col gap-3">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"/>
-<input class="rounded-lg border border-gray-300 bg-white p-2 text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="title" value="{{ title }}" required/>
-<textarea class="rounded-lg border border-gray-300 bg-white p-2 text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="body" rows="6">{{ body }}</textarea>
-<div class="flex gap-2">
-<button class="rounded-lg bg-black text-white px-4 min-h-[44px] dark:bg-white dark:text-black">save</button>
-<a class="rounded-lg border border-gray-300 bg-white px-4 py-2 inline-flex items-center min-h-[44px] dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" href="/notes">cancel</a>
+<label class="flex flex-col gap-1.5 text-sm"><span class="font-medium text-gray-900 dark:text-gray-100">title</span><input class="min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 text-base text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-gray-900 focus:ring-2 focus:ring-gray-900/15 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-white dark:focus:ring-white/20" name="title" value="{{ title }}" required maxlength="200"/></label>
+<label class="flex flex-col gap-1.5 text-sm"><span class="font-medium text-gray-900 dark:text-gray-100">body</span><textarea class="min-h-[160px] w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-base leading-relaxed text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-gray-900 focus:ring-2 focus:ring-gray-900/15 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-white dark:focus:ring-white/20" name="body" rows="6" placeholder="optional details…">{{ body }}</textarea></label>
+<div class="flex flex-col-reverse gap-2 sm:flex-row">
+<button class="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg bg-gray-900 px-4 text-sm font-medium text-white transition-colors hover:bg-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 active:bg-gray-800 disabled:pointer-events-none disabled:opacity-50 sm:flex-none sm:px-6 dark:bg-white dark:text-black dark:hover:bg-gray-200 dark:focus-visible:outline-white">save changes</button>
+<a class="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 active:bg-gray-100 sm:flex-none dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:bg-gray-800 dark:hover:text-white dark:focus-visible:outline-white" href="/notes">cancel</a>
 </div>
 </form>
+</div>
+</div>

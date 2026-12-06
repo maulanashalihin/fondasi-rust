@@ -1,8 +1,13 @@
-<h1 class="text-2xl font-bold tracking-tight dark:text-white">verify email</h1>
-{% if err != "" %}<p class="mt-2 rounded-lg border border-red-300 bg-red-50 text-red-800 p-3 dark:border-red-800 dark:bg-red-950 dark:text-red-200">{{ err }}</p>{% endif %}
-<p class="mt-2 text-gray-600 dark:text-gray-400">Didn't get the email? Resend below.</p>
-<form method="POST" action="/verify-resend" novalidate class="mt-4 flex flex-col gap-2 max-w-sm">
+<div class="mx-auto mt-4 w-full max-w-sm sm:mt-8">
+<div class="rounded-2xl border border-gray-200 bg-white p-5 sm:p-6 dark:border-gray-800 dark:bg-gray-900">
+<h1 class="text-xl font-bold tracking-tight text-gray-900 dark:text-white">verify email</h1>
+<p class="mt-1 text-sm leading-relaxed text-gray-600 dark:text-gray-400">we sent a verification link when you registered. didn't get it? resend below.</p>
+{% if err != "" %}<div class="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-white p-3 text-sm font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300" role="alert"><svg class="mt-0.5 h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span>{{ err }}</span></div>{% endif %}
+<form method="POST" action="/verify-resend" novalidate class="mt-5 flex flex-col gap-3">
 <input type="hidden" name="csrf_token" value="{{ csrf }}"/>
-<label class="text-sm dark:text-gray-200">email<input class="rounded-lg border border-gray-300 bg-white p-2 w-full text-base min-h-[44px] focus:border-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100" name="email" type="email" required/></label>
-<button class="rounded-lg bg-black text-white p-2 min-h-[44px] dark:bg-white dark:text-black">resend link</button>
+<label class="flex flex-col gap-1.5 text-sm"><span class="font-medium text-gray-900 dark:text-gray-100">email</span><input class="min-h-[44px] w-full rounded-lg border border-gray-300 bg-white px-3 text-base text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-gray-900 focus:ring-2 focus:ring-gray-900/15 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100 dark:placeholder:text-gray-500 dark:focus:border-white dark:focus:ring-white/20" name="email" type="email" placeholder="you@example.com" required autocomplete="email"/></label>
+<button class="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-gray-900 px-4 text-sm font-medium text-white transition-colors hover:bg-gray-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900 active:bg-gray-800 disabled:pointer-events-none disabled:opacity-50 dark:bg-white dark:text-black dark:hover:bg-gray-200 dark:focus-visible:outline-white">resend link</button>
 </form>
+</div>
+<p class="mt-4 text-center text-sm text-gray-600 dark:text-gray-400"><a class="font-medium text-gray-900 underline decoration-gray-300 underline-offset-4 transition-colors hover:decoration-gray-900 focus-visible:rounded focus-visible:outline-2 focus-visible:outline-gray-900 dark:text-white dark:decoration-gray-700 dark:hover:decoration-white dark:focus-visible:outline-white" href="/login">back to sign in</a></p>
+</div>

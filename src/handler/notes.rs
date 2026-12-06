@@ -17,6 +17,7 @@ pub const PER_PAGE: i64 = 10;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/notes", get(page).post(create))
+        .route("/notes/new", get(new_page))
         .route("/notes/{id}/edit", get(edit_page))
         .route("/notes/{id}", post(update))
         .route("/notes/{id}/delete", post(delete))
@@ -154,8 +155,12 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
     (StatusCode::SEE_OTHER, h, String::new()).into_response()
 }
 
-async fn edit_page(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {
-    let u = ctx.user.clone().unwrap();
+async fn new_page(ctx: Ctx) -> impl IntoResponse {
+    let body = templates::s(templates::NoteNewT { csrf: ctx.csrf.clone() });
+    Html(render_page(&ctx, body)).into_response()
+}
+
+async fn edit_page(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {    let u = ctx.user.clone().unwrap();
     let pool = s.pool.clone();
     let row = db::blocking(&pool, move |c| db::notes::get(c, id, u.id)).await.unwrap_or(None);
     let n = match row {
@@ -283,6 +288,23 @@ mod tests {
         let (s, _, _) = t.post("/notes/999999", "title=x").await;
         let _ = s;
         let (s, _) = testsupport::T::anon(&t.state).get("/notes").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+    }
+
+    #[tokio::test]
+    async fn new_page_and_modal_trigger() {
+        let mut t = testsupport::T::login("notes-new@t.id").await;
+        // fallback page: full render with a plain-POST form (no-JS path)
+        let (s, b) = t.get("/notes/new").await;
+        assert!(s == StatusCode::OK && b.contains("new note") && b.contains("action=\"/notes\""), "{b}");
+        // the fallback shape creates via plain POST -> redirect
+        let (s, _, _) = t.post("/notes", "title=from-new-page").await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        // notes page carries the modal trigger + dialog (progressive enhancement)
+        let (s, b) = t.get("/notes").await;
+        assert!(s == StatusCode::OK && b.contains("/notes/new") && b.contains("role=\"dialog\""), "{b}");
+        // anon is bounced to login
+        let (s, _) = testsupport::T::anon(&t.state).get("/notes/new").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
     }
 
