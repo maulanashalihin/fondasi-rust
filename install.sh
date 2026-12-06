@@ -78,7 +78,10 @@ fi
 
 # 1. Rust toolchain.
 if command -v cargo >/dev/null 2>&1; then
-  HAVE_RUST=$(cargo --version | cut -d' ' -f2 | cut -d. -f1,2)
+  if ! _ver_full=$(cargo --version 2>/dev/null); then
+    die "cargo is on PATH but not runnable (rustup misconfigured?) — fix with: rustup default stable"
+  fi
+  HAVE_RUST=$(echo "$_ver_full" | cut -d' ' -f2 | cut -d. -f1,2)
   if [ "$(ver_num "$HAVE_RUST")" -ge "$(ver_num "$RUST_MIN")" ]; then
     ok "Rust $HAVE_RUST (needs >= $RUST_MIN)"
   else
