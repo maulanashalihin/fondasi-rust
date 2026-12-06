@@ -111,14 +111,23 @@ else
   ok "just installed"
 fi
 
-# 3. fondasi-new scaffolder.
+# 3. fondasi-new scaffolder (always refresh: a stale scaffolder scaffolds
+# a stale template — re-running this installer doubles as the repair command).
 if command -v fondasi-new >/dev/null 2>&1; then
-  ok "fondasi-new (already installed — refresh with: cargo install --force --git https://github.com/$REPO fondasi-new)"
+  busy "refreshing fondasi-new from $REPO@$REF (recompiles, takes a few minutes)"
 else
   busy "installing fondasi-new from $REPO@$REF (compiles once, takes a few minutes)"
-  # shellcheck disable=SC2086
-  run cargo install --git "https://github.com/$REPO" --rev "$REF" fondasi-new
-  ok "fondasi-new installed"
+fi
+# shellcheck disable=SC2086
+# NOTE: no --rev for the default branch — cargo resolves HEAD itself.
+# (--rev <branch> can fail against cargo's cached git checkout.)
+if [ "$REF" = "main" ]; then
+  run cargo install --force --git "https://github.com/$REPO" fondasi-new
+else
+  run cargo install --force --git "https://github.com/$REPO" --rev "$REF" fondasi-new
+fi
+if [ "$DRY_RUN" = 0 ]; then
+  ok "fondasi-new $(fondasi-new --version 2>/dev/null || echo installed)"
 fi
 
 case ":${PATH:-}:" in
