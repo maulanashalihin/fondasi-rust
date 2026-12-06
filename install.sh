@@ -3,8 +3,8 @@
 #
 #   curl -fsSL https://fondasi.dev/rust/install.sh | sh
 #
-# What it does, in order (skips anything already present):
-#   1. Rust toolchain via rustup (only if `cargo` is missing)
+# Sets up, in order (skips anything you already have):
+#   1. Rust toolchain via rustup (only if `cargo` is missing or too old)
 #   2. `just` command runner (only if missing)
 #   3. `fondasi-new` app scaffolder from this repo
 #
@@ -20,9 +20,12 @@ set -eu
 
 REPO="maulanashalihin/fondasi-rust"
 REF="${FONDASI_REF:-main}"
+RUST_MIN="1.85"
 DRY_RUN=0
 
 say() { printf 'fondasi-rust: %s\n' "$*" >&2; }
+ok() { printf 'fondasi-rust:   [ok] %s\n' "$*" >&2; }
+busy() { printf 'fondasi-rust:   [..] %s\n' "$*" >&2; }
 die() { say "error: $*"; exit 1; }
 
 usage() {
@@ -52,6 +55,13 @@ run() {
   fi
 }
 
+# Numeric compare on major.minor: ver_num "1.85" -> 1085.
+ver_num() {
+  _major=$(echo "$1" | cut -d. -f1)
+  _minor=$(echo "$1" | cut -d. -f2)
+  echo $((_major * 1000 + _minor))
+}
+
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     die "native Windows is not supported — run this inside WSL2 instead"
@@ -61,50 +71,62 @@ esac
 command -v curl >/dev/null 2>&1 || die "curl is required"
 command -v git >/dev/null 2>&1 || die "git is required (https://git-scm.com/downloads)"
 
+say "setting up: Rust toolchain, just, fondasi-new (ref: $REF)"
 if [ "$DRY_RUN" = 1 ]; then
-  say "dry run — ref: $REF (nothing will be installed)"
+  say "dry run — nothing will be installed"
 fi
 
 # 1. Rust toolchain.
 if command -v cargo >/dev/null 2>&1; then
-  say "cargo present: $(cargo --version)"
+  HAVE_RUST=$(cargo --version | cut -d' ' -f2 | cut -d. -f1,2)
+  if [ "$(ver_num "$HAVE_RUST")" -ge "$(ver_num "$RUST_MIN")" ]; then
+    ok "Rust $HAVE_RUST (needs >= $RUST_MIN)"
+  else
+    busy "Rust $HAVE_RUST is older than $RUST_MIN — updating via rustup"
+    command -v rustup >/dev/null 2>&1 || die "rustup not found; update Rust manually (https://rustup.rs), then re-run"
+    run rustup update stable
+  fi
 else
-  say "installing Rust via rustup"
+  busy "installing Rust via rustup (one time, takes a few minutes)"
   run sh -c 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable'
   # shellcheck disable=SC1091
   if [ "$DRY_RUN" = 0 ]; then . "$HOME/.cargo/env"; fi
+  ok "Rust $(cargo --version | cut -d' ' -f2)"
 fi
 
 # 2. just command runner.
 if command -v just >/dev/null 2>&1; then
-  say "just present: $(just --version)"
+  ok "just $(just --version | cut -d' ' -f2)"
 else
   if command -v brew >/dev/null 2>&1; then
-    say "installing just via Homebrew"
+    busy "installing just via Homebrew"
     run brew install just
   else
-    say "installing just via cargo (takes a minute)"
+    busy "installing just via cargo (takes about a minute)"
     run cargo install just --locked
   fi
+  ok "just installed"
 fi
 
 # 3. fondasi-new scaffolder.
 if command -v fondasi-new >/dev/null 2>&1; then
-  say "fondasi-new already installed: $(fondasi-new --version 2>/dev/null || echo unknown version)"
-  say "refresh it with: cargo install --force --git https://github.com/$REPO fondasi-new"
+  ok "fondasi-new (already installed — refresh with: cargo install --force --git https://github.com/$REPO fondasi-new)"
 else
-  say "installing fondasi-new from $REPO@$REF (compiles once, takes a few minutes)"
+  busy "installing fondasi-new from $REPO@$REF (compiles once, takes a few minutes)"
   # shellcheck disable=SC2086
   run cargo install --git "https://github.com/$REPO" --rev "$REF" fondasi-new
+  ok "fondasi-new installed"
 fi
 
 case ":${PATH:-}:" in
   *":$HOME/.cargo/bin:"*) ;;
   *)
-    say "add Cargo to your PATH (e.g. in ~/.zshrc):"
+    say "one PATH tweak for future shells (e.g. in ~/.zshrc):"
     say '  export PATH="$HOME/.cargo/bin:$PATH"'
     ;;
 esac
 
-say "done. Start a new app with:"
-say "  fondasi-new my-app && cd my-app && just dev   # -> http://localhost:8081"
+say ""
+say "You're all set! Create your first app:"
+say "  1. fondasi-new my-app"
+say "  2. cd my-app && just dev   # -> http://localhost:8081"
