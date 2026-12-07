@@ -2,7 +2,7 @@ use super::models::UserRow;
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub fn create(conn: &Connection, email: &str, name: &str, hash: &str) -> rusqlite::Result<i64> {
-    conn.execute(
+    super::exec_cached(conn, 
         "INSERT INTO users(email, name, password_hash) VALUES(?,?,?)",
         params![email, name, hash],
     )?;
@@ -12,7 +12,7 @@ pub fn create(conn: &Connection, email: &str, name: &str, hash: &str) -> rusqlit
 /// OAuth register: empty password_hash (login via Google until
 /// forgot-password sets one), verified immediately by the provider.
 pub fn create_google(conn: &Connection, email: &str, name: &str, google_id: &str) -> rusqlite::Result<i64> {
-    conn.execute(
+    super::exec_cached(conn, 
         "INSERT INTO users(email, name, password_hash, google_id, email_verified_at) VALUES(?,?,'',?,CURRENT_TIMESTAMP)",
         params![email, name, google_id],
     )?;
@@ -60,7 +60,7 @@ pub fn by_google_id(conn: &Connection, google_id: &str) -> rusqlite::Result<Opti
 /// Link a password user to Google (also marks the email verified —
 /// the provider already proved ownership).
 pub fn link_google(conn: &Connection, id: i64, google_id: &str) -> rusqlite::Result<()> {
-    conn.execute(
+    super::exec_cached(conn, 
         "UPDATE users SET google_id=?, email_verified_at=CURRENT_TIMESTAMP WHERE id=?",
         params![google_id, id],
     )?;
@@ -91,7 +91,7 @@ pub fn count_all(conn: &Connection) -> rusqlite::Result<i64> {
 }
 
 pub fn mark_verified(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    conn.execute(
+    super::exec_cached(conn, 
         "UPDATE users SET email_verified_at=CURRENT_TIMESTAMP WHERE id=?",
         params![id],
     )?;
@@ -99,7 +99,7 @@ pub fn mark_verified(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 }
 
 pub fn update_password(conn: &Connection, id: i64, hash: &str) -> rusqlite::Result<()> {
-    conn.execute("UPDATE users SET password_hash=? WHERE id=?", params![hash, id])?;
+    super::exec_cached(conn, "UPDATE users SET password_hash=? WHERE id=?", params![hash, id])?;
     Ok(())
 }
 

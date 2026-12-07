@@ -99,7 +99,7 @@ pub fn count_search(conn: &Connection, user_id: i64, q: &str) -> rusqlite::Resul
 }
 
 pub fn create(conn: &Connection, user_id: i64, title: &str, body: &str) -> rusqlite::Result<i64> {
-    conn.execute("INSERT INTO notes(user_id, title, body) VALUES(?,?,?)", params![user_id, title, body])?;
+    super::exec_cached(conn, "INSERT INTO notes(user_id, title, body) VALUES(?,?,?)", params![user_id, title, body])?;
     Ok(conn.last_insert_rowid())
 }
 
@@ -109,12 +109,12 @@ pub fn get(conn: &Connection, id: i64, user_id: i64) -> rusqlite::Result<Option<
 }
 
 pub fn update(conn: &Connection, id: i64, user_id: i64, title: &str, body: &str) -> rusqlite::Result<()> {
-    conn.execute("UPDATE notes SET title=?, body=? WHERE id=? AND user_id=?", params![title, body, id, user_id])?;
+    super::exec_cached(conn, "UPDATE notes SET title=?, body=? WHERE id=? AND user_id=?", params![title, body, id, user_id])?;
     Ok(())
 }
 
 pub fn delete(conn: &Connection, id: i64, user_id: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM notes WHERE id=? AND user_id=?", params![id, user_id])?;
+    super::exec_cached(conn, "DELETE FROM notes WHERE id=? AND user_id=?", params![id, user_id])?;
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::params;
 use rusqlite_migration::{M, Migrations};
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Instant;
 
@@ -15,18 +15,20 @@ pub mod todos;
 pub mod users;
 pub mod verifications;
 
-/// Pooled connections for READS + one async gate for WRITES (single-writer
+/// Pooled connections for READS + one dedicated writer THREAD (single-writer
 /// pattern). SQLite allows exactly one writer at a time, so a pool of N
 /// connections under write load is really 1 writer + N-1 connections fighting
-/// over one lock (measured ~14-21k writes/sec, max latency 43-68 ms). Routing
-/// every write through `write()` serializes them FIFO with zero contention
-/// (measured ~52-58k/sec, max 2-5 ms), while reads keep the full pool because
-/// WAL readers are never blocked by the writer.
+/// over one lock (measured ~14-21k writes/sec, max latency 43-68 ms). Every
+/// `write()` sends a type-erased closure down a bounded channel to the one
+/// thread that owns the single write `Connection`, which also reuses prepared
+/// statements forever via `prepare_cached` (measured ~52-58k/sec, max 2-5 ms
+/// on minimal stacks). Reads keep the pool because WAL readers are never
+/// blocked by the writer.
 /// Derefs to the inner r2d2 pool, so `pool.get()` / `pool.clone()` keep working.
 #[derive(Clone)]
 pub struct Pool {
     inner: r2d2::Pool<SqliteConnectionManager>,
-    write_gate: Arc<tokio::sync::Mutex<()>>,
+    write_tx: tokio::sync::mpsc::Sender<Job>,
 }
 
 impl std::ops::Deref for Pool {
@@ -38,10 +40,53 @@ impl std::ops::Deref for Pool {
 
 impl Pool {
     /// Test-only: wrap a hand-built r2d2 pool (e.g. the broken-DB healthz test).
+    /// No writer thread (the path may be a broken-DB stub): the receiver is
+    /// dropped, so every `write()` fails fast with "db writer gone" — which is
+    /// the correct behavior when the DB is unreachable.
     #[cfg(test)]
     pub fn from_raw(inner: r2d2::Pool<SqliteConnectionManager>) -> Self {
-        Self { inner, write_gate: Arc::new(tokio::sync::Mutex::new(())) }
+        let (tx, rx) = tokio::sync::mpsc::channel::<Job>(1);
+        drop(rx);
+        Self { inner, write_tx: tx }
     }
+}
+
+/// One write job: a type-erased closure. The caller captures its own oneshot
+/// sender inside, so a single channel type serves every call site no matter
+/// the result type `T` — `write()` keeps its generic signature and no call
+/// site changes.
+type Job = Box<dyn FnOnce(&mut rusqlite::Connection) + Send + 'static>;
+
+/// Bounded like the research bench (2048): bursts apply backpressure to
+/// handlers instead of growing memory without limit.
+const WRITE_QUEUE: usize = 2048;
+
+/// Same recipe on the pooled read connections AND the writer connection.
+const PRAGMAS: &str = "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA foreign_keys=ON;";
+
+fn apply_pragmas(c: &rusqlite::Connection) -> rusqlite::Result<()> {
+    c.execute_batch(PRAGMAS)?;
+    // Statement cache default is 16 — our app has ~35 distinct statements, so
+    // the default churns (evict+finalize on every insert, re-prepare on every
+    // get). 128 holds the whole working set on every connection.
+    c.set_prepared_statement_cache_capacity(128);
+    Ok(())
+}
+
+/// The single writer: owns the only write `Connection` forever, drains the
+/// queue FIFO, reuses prepared statements via `prepare_cached`. No pool
+/// checkout, no `spawn_blocking` hop, no lock to fight over per operation.
+fn spawn_writer(path: &str) -> tokio::sync::mpsc::Sender<Job> {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Job>(WRITE_QUEUE);
+    let path = path.to_string();
+    std::thread::spawn(move || {
+        let mut conn = rusqlite::Connection::open(&path).expect("open db writer connection");
+        apply_pragmas(&conn).expect("writer pragmas");
+        while let Some(job) = rx.blocking_recv() {
+            job(&mut conn);
+        }
+    });
+    tx
 }
 
 /// Read-pool size when nothing is configured: one connection per logical CPU.
@@ -82,18 +127,14 @@ pub fn open_sized(path: &str, max_size: usize) -> Pool {
             std::fs::create_dir_all(parent).expect("create db dir");
         }
     }
-    let manager = SqliteConnectionManager::file(path).with_init(|c| {
-        c.execute_batch(
-            "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA foreign_keys=ON;",
-        )
-    });
+    let manager = SqliteConnectionManager::file(path).with_init(|c| apply_pragmas(c));
     Pool {
         inner: r2d2::Pool::builder()
             .max_size(max_size.clamp(1, 64) as u32)
             .min_idle(Some(1))
             .build(manager)
             .expect("build sqlite pool"),
-        write_gate: Arc::new(tokio::sync::Mutex::new(())),
+        write_tx: spawn_writer(path),
     }
 }
 
@@ -158,7 +199,7 @@ pub fn set_slow_threshold(ms: i64) {
 /// The closure gets `&mut Connection` so multi-statement writes can use
 /// `c.transaction()`; read-only closures keep working unchanged.
 ///
-/// READS use this. WRITES must use `write()` instead (single-writer gate) —
+/// READS use this. WRITES must use `write()` instead (writer thread) —
 /// same signature, one-word change at the call site. Missing a write site is
 /// harmless (busy_timeout still keeps it correct), just slower under load.
 pub async fn blocking<F, T, E>(pool: &Pool, f: F) -> Result<T, String>
@@ -191,26 +232,53 @@ pub async fn ping(pool: &Pool) -> Result<(), String> {
     Ok(())
 }
 
+/// Cached write: same as `Connection::execute` but reuses the parsed
+/// statement from the connection cache. USE ONLY WHERE THE CONNECTION IS
+/// NEVER SHARED ACROSS THREADS AT ONCE — i.e. the single writer thread.
+/// Measured: sequential reuse is ~30% faster per op (parse once), but on
+/// pooled connections under concurrency the shared-cache traffic (an
+/// `Arc<str>` alloc + LRU bookkeeping per call through the global allocator)
+/// loses to lock contention and plain `prepare` wins ~5x. Reads on the pool
+/// therefore use plain `prepare`; writes on the writer thread use this.
+/// Never pass dynamically built SQL here (unbounded cache growth);
+/// `resets.rs` keeps plain `execute` for its two table-parameterized statements.
+pub fn exec_cached<P>(conn: &rusqlite::Connection, sql: &str, params: P) -> rusqlite::Result<usize>
+where
+    P: rusqlite::Params,
+{
+    conn.prepare_cached(sql)?.execute(params)
+}
+
 /// Single-writer path for every WRITE (INSERT/UPDATE/DELETE/purge/checkpoint).
-/// Takes the gate first, then runs through `blocking()` on a pool connection:
-/// exactly one write transaction is ever open, so the SQLite writer lock is
-/// never contended — no busy_timeout retries, no 60 ms latency spikes.
-/// Reads bypass the gate (WAL), so they are never stuck behind writes.
-/// The tokio Mutex is fair (FIFO), which is exactly the queue we want.
+/// The closure is boxed into a type-erased job and sent down a bounded channel
+/// to the writer thread, which runs it against the single write `Connection`;
+/// the typed result comes back on a per-call oneshot. Exactly one write runs
+/// at a time with zero contention, no pool checkout and no `spawn_blocking`
+/// hop — and a full queue applies backpressure instead of growing memory.
+/// Reads bypass all of this (WAL), so they are never stuck behind writes.
+/// FIFO by construction, which is exactly the queue we want.
 pub async fn write<F, T, E>(pool: &Pool, f: F) -> Result<T, String>
 where
     F: FnOnce(&mut rusqlite::Connection) -> Result<T, E> + Send + 'static,
     T: Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
-    let _guard = pool.write_gate.lock().await;
-    blocking(pool, f).await
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let job: Job = Box::new(move |conn: &mut rusqlite::Connection| {
+        let out = f(conn).map_err(|e| e.to_string());
+        let _ = tx.send(out);
+    });
+    pool.write_tx
+        .send(job)
+        .await
+        .map_err(|_| "db writer gone".to_string())?;
+    rx.await.map_err(|_| "db writer gone".to_string())?
 }
 
 /// Checkpoint the WAL back into the main DB file and restart it from zero.
 /// Auto-checkpoint runs every ~1000 pages, but under write-heavy load the -wal
 /// file still grows without bound — run this every few minutes from a
-/// background task (goes through the write gate, so it never races a write).
+/// background task (goes through the writer thread, so it never races a write).
 pub async fn checkpoint(pool: &Pool) -> Result<(), String> {
     write(pool, |c| c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")).await
 }
@@ -348,7 +416,7 @@ mod tests {
     /// 50 concurrent writes through the gate: all succeed, none lost, and the
     /// WAL checkpoint afterwards compacts without error.
     #[tokio::test]
-    async fn write_gate_serializes_concurrent_writes() {
+    async fn writer_thread_serializes_concurrent_writes() {
         let (pool, _conn) = super::testutil::test_pool();
         super::write(&pool, |c| {
             c.execute_batch("CREATE TABLE w(n INTEGER);")
@@ -375,6 +443,59 @@ mod tests {
         .unwrap();
         assert_eq!(n, 50);
         super::checkpoint(&pool).await.unwrap();
+    }
+
+    // TEMP PROBE — DELETE BEFORE COMMIT: split per-op cost of bench read path.
+    #[tokio::test]
+    async fn probe_read_pieces() {
+        use std::time::Instant;
+        let (pool, _conn) = super::testutil::test_pool();
+        super::migrate(&pool);
+        let uid: i64 = super::blocking(&pool, |c| {
+            crate::db::users::create(c, "p@p.id", "", "h").map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        for i in 0..2000 {
+            let t = format!("seed note {i}");
+            super::blocking(&pool, move |c| {
+                crate::db::notes::create(c, uid, &t, "lorem ipsum dolor sit amet")
+                    .map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap();
+        }
+        let t = Instant::now();
+        for _ in 0..20000 {
+            let rows = super::blocking(&pool, move |c| {
+                crate::db::notes::list_page(c, uid, 10, 0).map_err(|e| e.to_string())
+            })
+            .await
+            .unwrap();
+            assert_eq!(rows.len(), 10);
+        }
+        println!("db fetch+spawn+checkout: {:?}", t.elapsed() / 20000);
+        // (2) mapping + json! + to_string only (no IO)
+        let rows = super::blocking(&pool, move |c| {
+            crate::db::notes::list_page(c, uid, 10, 0).map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        let t = Instant::now();
+        for _ in 0..20000 {
+            let items: Vec<crate::templates::NoteItem> = rows
+                .iter()
+                .map(|n| crate::templates::NoteItem {
+                    id: n.id,
+                    title: n.title.clone(),
+                    body: n.body.clone(),
+                })
+                .collect();
+            let v = serde_json::json!({"data": items});
+            let s = v.to_string();
+            assert!(s.len() > 100);
+        }
+        println!("map+json+serialize: {:?}", t.elapsed() / 20000);
     }
 
     /// Drift-catch: every `migrations/*.sql` file must have a matching

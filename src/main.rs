@@ -38,13 +38,14 @@ async fn main() {
         tracing_subscriber::fmt().json().with_env_filter(filter).init();
     }
 
-    let pool_size = if cfg.db_pool_size > 0 {
-        cfg.db_pool_size as usize
+    let pool = if cfg.db_pool_size > 0 {
+        tracing::info!("sqlite pool: {} read connections + 1 writer thread", cfg.db_pool_size);
+        db::open_sized(&cfg.db_path, cfg.db_pool_size as usize)
     } else {
-        db::default_pool_size()
+        let n = db::default_pool_size();
+        tracing::info!("sqlite pool: {n} read connections (auto) + 1 writer thread");
+        db::open(&cfg.db_path)
     };
-    tracing::info!("sqlite pool: {pool_size} read connections + 1 writer gate");
-    let pool = db::open_sized(&cfg.db_path, pool_size);
     db::migrate(&pool);
     db::set_slow_threshold(cfg.slow_query_ms);
     assets::load("./web/static");
@@ -72,7 +73,7 @@ async fn main() {
     tokio::spawn(jobs::start(pool.clone(), state.mail.clone()));
     // Single-writer best practice: periodic WAL checkpoint (every 5 min) so the
     // -wal file doesn't grow without bound under write-heavy load. Goes through
-    // the write gate, so it never races a write.
+    // the writer thread, so it never races a write.
     tokio::spawn({
         let pool = pool.clone();
         async move {

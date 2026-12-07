@@ -14,7 +14,7 @@ pub struct JobRow {
 }
 
 pub fn enqueue(conn: &Connection, kind: &str, payload: &str) -> rusqlite::Result<i64> {
-    conn.execute("INSERT INTO jobs(kind, payload) VALUES(?,?)", params![kind, payload])?;
+    super::exec_cached(conn, "INSERT INTO jobs(kind, payload) VALUES(?,?)", params![kind, payload])?;
     Ok(conn.last_insert_rowid())
 }
 
@@ -26,10 +26,12 @@ pub fn count(conn: &Connection) -> rusqlite::Result<i64> {
 /// pollers can never double-send. The run_at backoff keeps a crashed
 /// worker's job invisible for 60s before another poller retries it.
 pub fn claim(conn: &Connection) -> rusqlite::Result<Option<JobRow>> {
-    conn.query_row(
+    conn.prepare_cached(
         "UPDATE jobs SET attempts = attempts + 1, run_at = datetime('now', '+60 seconds')
          WHERE id = (SELECT id FROM jobs WHERE run_at <= CURRENT_TIMESTAMP ORDER BY id LIMIT 1)
          RETURNING id, kind, payload, attempts",
+    )?
+    .query_row(
         [],
         |r| {
             Ok(JobRow { id: r.get(0)?, kind: r.get(1)?, payload: r.get(2)?, attempts: r.get(3)? })
@@ -39,13 +41,13 @@ pub fn claim(conn: &Connection) -> rusqlite::Result<Option<JobRow>> {
 }
 
 pub fn delete(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM jobs WHERE id=?", params![id])?;
+    super::exec_cached(conn, "DELETE FROM jobs WHERE id=?", params![id])?;
     Ok(())
 }
 
 /// Back off a failed job 5 minutes (attempts already bumped by claim).
 pub fn fail(conn: &Connection, id: i64) -> rusqlite::Result<()> {
-    conn.execute("UPDATE jobs SET run_at = datetime('now', '+5 minutes') WHERE id=?", params![id])?;
+    super::exec_cached(conn, "UPDATE jobs SET run_at = datetime('now', '+5 minutes') WHERE id=?", params![id])?;
     Ok(())
 }
 
@@ -77,7 +79,7 @@ mod tests {
         assert_eq!(super::count(&c).unwrap(), 1);
         assert!(super::claim(&c).unwrap().is_none());
         // force due again -> claimable, attempts keep counting
-        c.execute("UPDATE jobs SET run_at = datetime('now', '-1 minute') WHERE id=?", [id]).unwrap();
+        crate::db::exec_cached(&c, "UPDATE jobs SET run_at = datetime('now', '-1 minute') WHERE id=?", [id]).unwrap();
         assert_eq!(super::claim(&c).unwrap().unwrap().attempts, 2);
     }
 }

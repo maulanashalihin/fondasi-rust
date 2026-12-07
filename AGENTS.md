@@ -15,7 +15,7 @@ Guidelines for AI coding agents working on this repository.
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
 src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG, LOG_LEVEL, SLOW_QUERY_MS) + Problems()/format_problems() table on boot fail
-src/db.rs          # open + migrate + blocking() helper (slow-query warn past threshold); Pool type; REGISTERED list (drift-catch: every migrations/*.sql must be registered)
+src/db.rs          # open + migrate + blocking() (reads) / write() (writes, single-writer thread) helpers (slow-query warn past threshold); Pool type (auto-sized to CPU, DB_POOL_SIZE overrides); REGISTERED list (drift-catch: every migrations/*.sql must be registered)
 src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes (LIKE + FTS5), jobs, purge — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
 src/jobs.rs        # async mail queue: enqueue_mail + send_mail (async w/ sync fallback) + run_once/poison-drop + Start poller
 src/auth/          # argon2 hash/verify, session + reset tokens (LOGIN_TTL 24h, REMEMBER_TTL 90d)
@@ -70,7 +70,7 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - New pages build `templates::Ctx { title, desc, user, csrf, flash }` and render with `templates::page(&ctx, body)`; handlers get all of it from the `Ctx` extractor (`user`/`csrf`/`flash` + headers for cookies and TLS detection).
 - Validation lives in `src/validate.rs` (`Errors` map + `Required`/`IsEmail`/`MinLen`/`MaxLen` + `Register`/`LoginFormat`/`PasswordChange`/`Todo`/`Note`). Handlers validate shape first, then DB. Auth pages use per-field errors (`email_err`/`password_err` + `top`) so input is preserved and errors show inline with `aria-invalid` + `role=alert`. HTMX failures return 200 + `@ErrorFragment`-style fragment (`ErrorFragmentT`), never a bare 4xx (htmx ignores 4xx silently). With `ENABLE_JSON_API` + `Accept: application/json`, mutations return JSON (`422 {"error"}` on validation).
 - Read-once messages: `mw::flash::set_flash(&mut headers, "success"|"error"|"info", msg)` BEFORE redirect; rendered automatically by the flash block in layout. Never pass messages via query params.
-- Never call rusqlite directly on an async worker (it stalls the reactor) — always go through `db::blocking(&pool, |c| ...)`.
+- Never call rusqlite directly on an async worker (it stalls the reactor) — reads go through `db::blocking(&pool, |c| ...)`, WRITES through `db::write(&pool, |c| ...)` (single writer thread; same signature, one-word change). Writes through `blocking` still work (busy_timeout keeps them correct) but contend under load — route every INSERT/UPDATE/DELETE via `write`.
 - Router has two groups (`handler::router()`): `machine` (`/healthz`, `/static`, `/public`, `/.well-known/*` — no HTML, minimal security headers, NO flash/session/CSRF) vs `html` (everything else, full stack). New HTML pages go in `html`; only add to `machine` what renders no HTML and needs no session. `/static` serves `web/static/` (hashed JS/CSS, immutable 1 year); `/public` serves `web/public/` (plain images — bounded 1-day shared cache, browser + Cloudflare HIT).
 
 ## HTMX vs Alpine (decision rule)
@@ -100,17 +100,17 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 
 Same 6 steps every time. Example: CRUD posts.
 
-1. **DB**: `migrations/00007_posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL). NEVER edit a shipped migration (`00001_users.sql` is immutable once deployed) — always add a new `0000N_name.sql`, e.g. adding a column:
+1. **DB**: `migrations/00007_posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL). DB functions take `&Connection` and stay path-agnostic (no `prepare_cached` — the pool serves concurrent readers, and shared-cache bookkeeping loses to allocator contention there); only the single writer thread uses cached statements via `db::exec_cached`. Fast-forward only: no `down` — rollback = restore the SQLite file + redeploy the previous binary. NEVER edit a shipped migration (`00001_users.sql` is immutable once deployed) — always add a new `0000N_name.sql`, e.g. adding a column:
    ```sql
    -- migrations/00007_todo_due_date.sql
    ALTER TABLE todos ADD COLUMN due_date TEXT NOT NULL DEFAULT '';
    ```
    then append `M::up(include_str!("../migrations/00007_todo_due_date.sql"))` to `Migrations::new` in `src/db.rs`. SQLite `ALTER TABLE` is limited (no DROP COLUMN on old versions, no IF NOT EXISTS for ADD COLUMN) — one statement per file keeps failures obvious.
-2. **Handlers**: `src/handler/posts.rs` — handler fns ONLY (take `State<AppState>` + `Ctx`, use `db::blocking`), no route registration.
+2. **Handlers**: `src/handler/posts.rs` — handler fns ONLY (take `State<AppState>` + `Ctx`; reads via `db::blocking`, writes via `db::write`), no route registration.
 3. **Routes**: merge ~5 lines inline in `handler::router()` (the single registry — never create per-file registration, never register elsewhere). One URL namespace per file; wrap private pages with the `require_auth` layer.
 4. **Templates**: `templates/posts.html` (+ `templates/posts_list.html` partial for HTMX swaps). New pages use `templates::Ctx` + `page()`; every POST form gets the hidden `csrf_token` input.
 5. **Tests**: `src/handler/` test using `testsupport::T` (`T::login` → act → assert DB + response, see `todos_ops`).
-6. **Verify**: `cargo clippy --workspace --all-targets --tests -- -D warnings`, `cargo test --workspace`, manual check on dev server (auto-reloads — just wait 2-3s and refresh).
+6. **Verify**: `cargo clippy --workspace --all-targets --tests -- -D warnings`, `cargo test --workspace`, manual check on dev server (auto-reloads — just wait 2-3s and refresh). Performance changes get A/B'd with the bench harness first: boot release with `ENABLE_BENCH=true`, seed user id 1, `wrk` read + write on `/bench/notes` (see `src/handler/bench.rs` header) — numbers before/after, no guessing.
 
 ## Design judgment (port, don't photocopy)
 

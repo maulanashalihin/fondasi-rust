@@ -24,9 +24,17 @@ pub async fn request_id(mut req: Request, next: Next) -> Response {
 
 fn new_id() -> String {
     use rand::RngCore;
+    // Table hex, ONE allocation: the old version did 8x format! + collect
+    // (9 allocations) on every request — this runs on the hot path.
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut b = [0u8; 8];
     rand::thread_rng().fill_bytes(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    let mut s = String::with_capacity(16);
+    for x in b {
+        s.push(HEX[(x >> 4) as usize] as char);
+        s.push(HEX[(x & 15) as usize] as char);
+    }
+    s
 }
 
 #[derive(Clone)]
@@ -54,12 +62,18 @@ fn should_log(mode: AccessLogMode, status: u16) -> bool {
 
 /// Access log: one line per request with the request_id + client IP
 /// (mirrors fondasi). Prod = JSON via the tracing subscriber; dev = text.
-/// Skipped entirely unless the mode says so (skips timing + string work).
+/// Skipped entirely when mode is Off. The per-request captures are small
+/// (method bytes, 3 short strings); the expensive part — the tracing event
+/// itself — only runs when its severity level is actually enabled, so a
+/// RUST_LOG=warn bench flood of 200s pays no JSON format pipeline.
 pub async fn access_log(State(cfg): State<AccessLog>, req: Request, next: Next) -> Response {
     let mode = cfg.mode;
     if mode == AccessLogMode::Off {
         return next.run(req).await;
     }
+    // Cheap pre-move captures only (Method::clone is a bytes bump, path + ip +
+    // request-id are one small alloc each). Everything expensive (the tracing
+    // event itself) waits until we know it will be emitted.
     let start = std::time::Instant::now();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
@@ -69,6 +83,20 @@ pub async fn access_log(State(cfg): State<AccessLog>, req: Request, next: Next) 
     let resp = next.run(req).await;
     let status = resp.status().as_u16();
     if !should_log(mode, status) {
+        return resp;
+    }
+    // Severity follows the outcome: failures surface in warn/error streams.
+    // Check the tracing level BEFORE building strings — disabled events cost
+    // nothing here instead of a wasted format pipeline.
+    if status >= 500 {
+        if !tracing::enabled!(tracing::Level::ERROR) {
+            return resp;
+        }
+    } else if status >= 400 {
+        if !tracing::enabled!(tracing::Level::WARN) {
+            return resp;
+        }
+    } else if !tracing::enabled!(tracing::Level::INFO) {
         return resp;
     }
     // Severity follows the outcome: failures surface in warn/error streams.

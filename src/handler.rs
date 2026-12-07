@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod auth;
+pub mod bench;
 pub mod errors;
 pub mod todos;
 pub mod notes;
@@ -122,7 +123,7 @@ pub fn router(state: AppState) -> Router {
     // typo) gets enforcement.
     let enforce_csrf = state.cfg.env != "dev";
     let rl = mw::ratelimit::RateLimit::new(20).with_trust_proxy(state.cfg.trust_proxy);
-    let machine = Router::new()
+    let mut machine = Router::new()
         .route("/healthz", get(healthz))
         .route("/events", get(events))
         .route(
@@ -136,6 +137,11 @@ pub fn router(state: AppState) -> Router {
         .route("/.well-known/security.txt", get(errors::security_txt))
         .route("/favicon.ico", get(favicon))
         .layer(middleware::from_fn(mw::security::security_minimal));
+    // Bench harness (ENABLE_BENCH=true only): unauthenticated JSON
+    // list/create, same isolation as /healthz. Off by default.
+    if std::env::var("ENABLE_BENCH").as_deref() == Ok("true") {
+        machine = machine.merge(bench::routes());
+    }
     let admin_router = Router::new()
         .route("/admin", get(admin::page))
         .route_layer(middleware::from_fn(require_auth))

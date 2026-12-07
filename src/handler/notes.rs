@@ -31,7 +31,7 @@ fn total_pages(total: i64) -> i64 {
     ((total + PER_PAGE - 1) / PER_PAGE).max(1)
 }
 
-fn items_of(rows: Vec<db::notes::NoteRow>) -> Vec<templates::NoteItem> {
+pub(super) fn items_of(rows: Vec<db::notes::NoteRow>) -> Vec<templates::NoteItem> {
     rows.into_iter().map(|n| templates::NoteItem { id: n.id, title: n.title, body: n.body }).collect()
 }
 

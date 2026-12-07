@@ -3,15 +3,15 @@ use rusqlite::{Connection, params};
 /// Delete expired/used tokens. Called on every boot + daily cron.
 /// Returns the (sessions, resets, verifications) removed.
 pub fn purge(conn: &Connection) -> rusqlite::Result<(u64, u64, u64)> {
-    let s = conn.execute(
+    let s = super::exec_cached(conn, 
         "DELETE FROM sessions WHERE expires_at < strftime('%s','now')",
         params![],
     )? as u64;
-    let r = conn.execute(
+    let r = super::exec_cached(conn, 
         "DELETE FROM password_resets WHERE expires_at < strftime('%s','now') OR used_at IS NOT NULL",
         params![],
     )? as u64;
-    let v = conn.execute(
+    let v = super::exec_cached(conn, 
         "DELETE FROM email_verifications WHERE expires_at < strftime('%s','now') OR used_at IS NOT NULL",
         params![],
     )? as u64;
@@ -29,7 +29,7 @@ mod tests {
         crate::db::sessions::create(&c, "live", uid, crate::db::sessions::expiry_secs(3600)).unwrap();
         crate::db::sessions::create(&c, "old", uid, crate::db::sessions::expiry_secs(-10)).unwrap();
         crate::db::resets::create_reset(&c, "r-old", uid).unwrap();
-        c.execute("UPDATE password_resets SET expires_at=strftime('%s','now')-10 WHERE token_hash='r-old'", []).unwrap();
+        crate::db::exec_cached(&c, "UPDATE password_resets SET expires_at=strftime('%s','now')-10 WHERE token_hash='r-old'", []).unwrap();
         let (s, r, v) = super::purge(&c).unwrap();
         assert_eq!((s, r, v), (1, 1, 0));
     }

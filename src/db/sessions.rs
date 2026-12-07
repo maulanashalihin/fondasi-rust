@@ -20,7 +20,7 @@ pub fn expiry_secs(ttl_secs: i64) -> i64 {
 }
 
 pub fn create(conn: &Connection, token_hash: &str, user_id: i64, expires_at: i64) -> rusqlite::Result<()> {
-    conn.execute(
+    super::exec_cached(conn, 
         "INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?,?,?)",
         params![token_hash, user_id, expires_at],
     )?;
@@ -28,6 +28,9 @@ pub fn create(conn: &Connection, token_hash: &str, user_id: i64, expires_at: i64
 }
 
 pub fn user_by_token(conn: &Connection, token_hash: &str) -> rusqlite::Result<Option<SessionUser>> {
+    // Pool-served (every request): plain prepare. SQLite's per-connection
+    // lookaside scales under concurrency; the shared statement cache does not
+    // (see exec_cached docs for the writer-thread counterpart).
     conn.query_row(
         "SELECT u.id, u.email, u.name, u.role, s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
         params![token_hash],
@@ -45,12 +48,12 @@ pub fn user_by_token(conn: &Connection, token_hash: &str) -> rusqlite::Result<Op
 }
 
 pub fn delete(conn: &Connection, token_hash: &str) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM sessions WHERE token_hash=?", params![token_hash])?;
+    super::exec_cached(conn, "DELETE FROM sessions WHERE token_hash=?", params![token_hash])?;
     Ok(())
 }
 
 pub fn delete_user(conn: &Connection, user_id: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM sessions WHERE user_id=?", params![user_id])?;
+    super::exec_cached(conn, "DELETE FROM sessions WHERE user_id=?", params![user_id])?;
     Ok(())
 }
 

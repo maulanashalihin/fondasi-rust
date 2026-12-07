@@ -1,8 +1,28 @@
-//! Benchmark harness only (ENABLE_BENCH=true). Not part of the application:
-//! unauthenticated JSON list/create over a fixed user, mirroring the
-//! laravel-rust-app bench endpoints. Registered on the machine router so no
-//! session, flash, or CSRF middleware runs — the same isolation as /healthz.
-
+//! Benchmark harness (ENABLE_BENCH=true). Regression tool for the app's own
+//! HTTP+DB stack: best-raw-sqlite benchmarks the raw drivers, this measures
+//! what the app actually serves (middleware, validation, JSON, pool + writer
+//! thread). Use it to A/B performance changes before committing them.
+//!
+//! Off by default. Enable locally, then hit it with wrk:
+//!
+//! ```sh
+//! ENABLE_BENCH=true PORT=8099 ./target/release/fondasi-rust
+//! wrk -t4 -c100 -d20s http://127.0.0.1:8099/bench/notes               # read
+//! wrk -t4 -c100 -d20s -s post.lua http://127.0.0.1:8099/bench/notes    # write
+//! ```
+//!
+//! where `post.lua` sends a JSON body:
+//!
+//! ```lua
+//! wrk.method = "POST"
+//! wrk.body = '{"title":"bench note","body":"lorem ipsum"}'
+//! wrk.headers["Content-Type"] = "application/json"
+//! ```
+//!
+//! Seed a user first (id 1, e.g. via /register): `notes.user_id` references
+//! `users(id)`. Registered on the machine router (no session/flash/CSRF) —
+//! same isolation as /healthz, so numbers reflect the DB path, not the HTML
+//! stack. Postgres comparisons live in best-raw-sqlite, not here.
 use axum::{
     Router,
     extract::State,
@@ -14,37 +34,6 @@ use axum::{
 use super::{AppState, json};
 use crate::db;
 
-// THROWAWAY SPIKE — DO NOT COMMIT. Postgres bench path for testing only.
-// When BENCH_PG_DSN is set, list/create run the same fixed statements
-// against postgres instead of SQLite. Same response shapes.
-
-#[derive(serde::Serialize)]
-struct Data<T> {
-    data: T,
-}
-
-// THROWAWAY SPIKE — DO NOT COMMIT. Postgres bench path for testing only.
-// When BENCH_PG_DSN is set, list/create run the same fixed statements
-// against postgres instead of SQLite. Same response shapes.
-
-static PG: tokio::sync::OnceCell<sqlx::PgPool> = tokio::sync::OnceCell::const_new();
-
-async fn pg_pool() -> Option<&'static sqlx::PgPool> {
-    let dsn = std::env::var("BENCH_PG_DSN").ok()?;
-    PG.get_or_try_init(|| async {
-        let pool = sqlx::PgPool::connect(&dsn).await.map_err(|e| e.to_string())?;
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS notes (id SERIAL PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-        )
-        .execute(&pool)
-        .await
-        .map_err(|e| e.to_string())?;
-        Ok::<_, String>(pool)
-    })
-    .await
-    .ok()
-}
-
 const BENCH_USER_ID: i64 = 1;
 const BENCH_LIMIT: i64 = 10;
 
@@ -53,32 +42,6 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn list(State(s): State<AppState>) -> impl IntoResponse {
-    if let Some(pool) = pg_pool().await {
-        use sqlx::Row;
-        let rows = sqlx::query(
-            "SELECT id, title, body FROM notes WHERE user_id=$1 ORDER BY id DESC LIMIT $2 OFFSET $3",
-        )
-        .bind(BENCH_USER_ID)
-        .bind(BENCH_LIMIT)
-        .bind(0i64)
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
-        let items: Vec<crate::templates::NoteItem> = rows
-            .iter()
-            .map(|r| {
-                use sqlx::Row;
-                crate::templates::NoteItem {
-                    // positional: skips per-column name lookup (spike test)
-                    id: r.try_get::<i32, usize>(0).unwrap_or(0) as i64,
-                    title: r.try_get::<String, usize>(1).unwrap_or_default(),
-                    body: r.try_get::<String, usize>(2).unwrap_or_default(),
-                }
-            })
-            .collect();
-        // single-pass serialization (no intermediate serde_json::Value)
-        return (StatusCode::OK, axum::Json(Data { data: items })).into_response();
-    }
     let pool = s.pool.clone();
     let rows = db::blocking(&pool, move |c| {
         db::notes::list_page(c, BENCH_USER_ID, BENCH_LIMIT, 0)
@@ -115,31 +78,6 @@ async fn create(
         .to_string();
         return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg}))
             .into_response();
-    }
-    if let Some(pool) = pg_pool().await {
-        let rec = sqlx::query(
-            "INSERT INTO notes (user_id, title, body) VALUES ($1, $2, $3) RETURNING id",
-        )
-        .bind(BENCH_USER_ID)
-        .bind(&f.title)
-        .bind(&f.body)
-        .fetch_optional(pool)
-        .await;
-        match rec {
-            Ok(Some(r)) => {
-                use sqlx::Row;
-                let id: i64 = r.get::<i32, _>("id") as i64;
-                return json(StatusCode::CREATED, serde_json::json!({"data": {"id": id}}))
-                    .into_response();
-            }
-            _ => {
-                return json(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    serde_json::json!({"error": "bench create failed"}),
-                )
-                .into_response();
-            }
-        }
     }
     let pool = s.pool.clone();
     let (title, body) = (f.title.clone(), f.body.clone());

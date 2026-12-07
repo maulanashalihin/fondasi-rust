@@ -21,17 +21,17 @@ pub fn count(conn: &Connection, user_id: i64) -> rusqlite::Result<i64> {
 }
 
 pub fn create(conn: &Connection, user_id: i64, title: &str) -> rusqlite::Result<i64> {
-    conn.execute("INSERT INTO todos(user_id, title) VALUES(?,?)", params![user_id, title])?;
+    super::exec_cached(conn, "INSERT INTO todos(user_id, title) VALUES(?,?)", params![user_id, title])?;
     Ok(conn.last_insert_rowid())
 }
 
 pub fn toggle(conn: &Connection, id: i64, user_id: i64) -> rusqlite::Result<()> {
-    conn.execute("UPDATE todos SET done = 1-done WHERE id=? AND user_id=?", params![id, user_id])?;
+    super::exec_cached(conn, "UPDATE todos SET done = 1-done WHERE id=? AND user_id=?", params![id, user_id])?;
     Ok(())
 }
 
 pub fn delete(conn: &Connection, id: i64, user_id: i64) -> rusqlite::Result<()> {
-    conn.execute("DELETE FROM todos WHERE id=? AND user_id=?", params![id, user_id])?;
+    super::exec_cached(conn, "DELETE FROM todos WHERE id=? AND user_id=?", params![id, user_id])?;
     Ok(())
 }
 
