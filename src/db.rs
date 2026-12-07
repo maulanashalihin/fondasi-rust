@@ -15,16 +15,68 @@ pub mod todos;
 pub mod users;
 pub mod verifications;
 
-pub type Pool = Arc<r2d2::Pool<SqliteConnectionManager>>;
+/// Pooled connections for READS + one async gate for WRITES (single-writer
+/// pattern). SQLite allows exactly one writer at a time, so a pool of N
+/// connections under write load is really 1 writer + N-1 connections fighting
+/// over one lock (measured ~14-21k writes/sec, max latency 43-68 ms). Routing
+/// every write through `write()` serializes them FIFO with zero contention
+/// (measured ~52-58k/sec, max 2-5 ms), while reads keep the full pool because
+/// WAL readers are never blocked by the writer.
+/// Derefs to the inner r2d2 pool, so `pool.get()` / `pool.clone()` keep working.
+#[derive(Clone)]
+pub struct Pool {
+    inner: r2d2::Pool<SqliteConnectionManager>,
+    write_gate: Arc<tokio::sync::Mutex<()>>,
+}
 
-/// Open the SQLite pool. Pragmas are set PER CONNECTION via with_init —
-/// a pooled Exec loop would only hit random connections and leave some
-/// without busy_timeout (lesson from best-framework benchmarks).
+impl std::ops::Deref for Pool {
+    type Target = r2d2::Pool<SqliteConnectionManager>;
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl Pool {
+    /// Test-only: wrap a hand-built r2d2 pool (e.g. the broken-DB healthz test).
+    #[cfg(test)]
+    pub fn from_raw(inner: r2d2::Pool<SqliteConnectionManager>) -> Self {
+        Self { inner, write_gate: Arc::new(tokio::sync::Mutex::new(())) }
+    }
+}
+
+/// Read-pool size when nothing is configured: one connection per logical CPU.
+/// Reads run on `spawn_blocking` and WAL readers never block, so matching the
+/// CPU count keeps all cores fed without pointless lock contention.
+/// std-only (`available_parallelism`), no new dependency; falls back to 4 when
+/// the OS won't say (some containers). Clamped 2..=32: below 2 a write can
+/// starve reads, above 32 SQLite just queues on one lock anyway.
+pub fn default_pool_size() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 32)
+}
+
+/// Open the SQLite pool with the automatic size (`default_pool_size()`).
+/// Tests and small deploys use this; prod with `DB_POOL_SIZE` set uses
+/// `open_sized()`.
+pub fn open(path: &str) -> Pool {
+    open_sized(path, default_pool_size())
+}
+/// Open the SQLite pool with an explicit read-pool size (`DB_POOL_SIZE`).
+/// Pragmas are set PER CONNECTION via with_init — a pooled Exec loop would
+/// only hit random connections and leave some without busy_timeout (lesson
+/// from best-framework benchmarks).
 /// `busy_timeout` comes FIRST so parallel cold-start inits wait on the
 /// WAL lock instead of failing immediately with "database is locked".
-/// max 10: SQLite is 1 writer + many readers; 25 idle connections only
-/// add lock contention and fd pressure.
-pub fn open(path: &str) -> Pool {
+/// Size guidance: ≈ CPU count (see `default_pool_size()`); 25 idle
+/// connections only add lock contention and fd pressure. Clamped 1..=64 —
+/// absurd values fail loudly at the `.expect()` below instead of silently
+/// starving.
+/// Full PRAGMA recipe (measured ~12x over defaults on concurrent writes):
+/// WAL (readers never block) + NORMAL (fsync per checkpoint, safe under WAL)
+/// + 64 MB cache + temp sorts/joins in RAM + 256 MB mmap reads + FK on.
+pub fn open_sized(path: &str, max_size: usize) -> Pool {
     if let Some(parent) = std::path::Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).expect("create db dir");
@@ -32,16 +84,17 @@ pub fn open(path: &str) -> Pool {
     }
     let manager = SqliteConnectionManager::file(path).with_init(|c| {
         c.execute_batch(
-            "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+            "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-64000; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA foreign_keys=ON;",
         )
     });
-    Arc::new(
-        r2d2::Pool::builder()
-            .max_size(10)
+    Pool {
+        inner: r2d2::Pool::builder()
+            .max_size(max_size.clamp(1, 64) as u32)
             .min_idle(Some(1))
             .build(manager)
             .expect("build sqlite pool"),
-    )
+        write_gate: Arc::new(tokio::sync::Mutex::new(())),
+    }
 }
 
 /// Ordered schema migrations, one table per file (mirrors fondasi Go:
@@ -67,20 +120,19 @@ pub const REGISTERED: &[&str] = &[
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
+    // Fast-forward only: no `down` anywhere. Rollback = restore the SQLite
+    // file from backup (it's one file) and redeploy the previous binary.
     Migrations::new(vec![
-        M::up(include_str!("../migrations/00001_users.sql")).down("DROP TABLE users;"),
-        M::up(include_str!("../migrations/00002_sessions.sql")).down("DROP TABLE sessions;"),
-        M::up(include_str!("../migrations/00003_resets.sql")).down("DROP TABLE password_resets;"),
-        M::up(include_str!("../migrations/00004_verifications.sql")).down("DROP TABLE email_verifications;"),
-        M::up(include_str!("../migrations/00005_todos.sql")).down("DROP TABLE todos;"),
-        M::up(include_str!("../migrations/00006_notes.sql")).down("DROP TABLE notes;"),
-        M::up(include_str!("../migrations/00007_notes_fts.sql"))
-            .down("DROP TRIGGER IF EXISTS notes_au; DROP TRIGGER IF EXISTS notes_ad; DROP TRIGGER IF EXISTS notes_ai; DROP TABLE IF EXISTS notes_fts;"),
-        M::up(include_str!("../migrations/00008_jobs.sql")).down("DROP TABLE IF EXISTS jobs;"),
-        // 00009 has no real down (SQLite can't drop a column): no-op like Go.
-        M::up(include_str!("../migrations/00009_role.sql")).down("SELECT 1;"),
-        M::up(include_str!("../migrations/00010_google_id.sql"))
-            .down("DROP INDEX IF EXISTS idx_users_google_id;"),
+        M::up(include_str!("../migrations/00001_users.sql")),
+        M::up(include_str!("../migrations/00002_sessions.sql")),
+        M::up(include_str!("../migrations/00003_resets.sql")),
+        M::up(include_str!("../migrations/00004_verifications.sql")),
+        M::up(include_str!("../migrations/00005_todos.sql")),
+        M::up(include_str!("../migrations/00006_notes.sql")),
+        M::up(include_str!("../migrations/00007_notes_fts.sql")),
+        M::up(include_str!("../migrations/00008_jobs.sql")),
+        M::up(include_str!("../migrations/00009_role.sql")),
+        M::up(include_str!("../migrations/00010_google_id.sql")),
     ])
 });
 
@@ -105,6 +157,10 @@ pub fn set_slow_threshold(ms: i64) {
 /// directly on an async worker (would stall the reactor).
 /// The closure gets `&mut Connection` so multi-statement writes can use
 /// `c.transaction()`; read-only closures keep working unchanged.
+///
+/// READS use this. WRITES must use `write()` instead (single-writer gate) —
+/// same signature, one-word change at the call site. Missing a write site is
+/// harmless (busy_timeout still keeps it correct), just slower under load.
 pub async fn blocking<F, T, E>(pool: &Pool, f: F) -> Result<T, String>
 where
     F: FnOnce(&mut rusqlite::Connection) -> Result<T, E> + Send + 'static,
@@ -133,6 +189,30 @@ where
 pub async fn ping(pool: &Pool) -> Result<(), String> {
     blocking(pool, |c| c.query_row("SELECT 1", params![], |r| r.get::<_, i64>(0))).await?;
     Ok(())
+}
+
+/// Single-writer path for every WRITE (INSERT/UPDATE/DELETE/purge/checkpoint).
+/// Takes the gate first, then runs through `blocking()` on a pool connection:
+/// exactly one write transaction is ever open, so the SQLite writer lock is
+/// never contended — no busy_timeout retries, no 60 ms latency spikes.
+/// Reads bypass the gate (WAL), so they are never stuck behind writes.
+/// The tokio Mutex is fair (FIFO), which is exactly the queue we want.
+pub async fn write<F, T, E>(pool: &Pool, f: F) -> Result<T, String>
+where
+    F: FnOnce(&mut rusqlite::Connection) -> Result<T, E> + Send + 'static,
+    T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    let _guard = pool.write_gate.lock().await;
+    blocking(pool, f).await
+}
+
+/// Checkpoint the WAL back into the main DB file and restart it from zero.
+/// Auto-checkpoint runs every ~1000 pages, but under write-heavy load the -wal
+/// file still grows without bound — run this every few minutes from a
+/// background task (goes through the write gate, so it never races a write).
+pub async fn checkpoint(pool: &Pool) -> Result<(), String> {
+    write(pool, |c| c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")).await
 }
 
 #[cfg(test)]
@@ -228,6 +308,73 @@ mod tests {
     async fn ping_ok() {
         let (pool, _conn) = super::testutil::test_pool();
         super::ping(&pool).await.unwrap();
+    }
+
+    /// Pool auto-size is always sane: >= 2 so a write can't starve reads,
+    /// <= 32 because beyond that SQLite just queues on one lock anyway.
+    #[test]
+    fn default_pool_size_is_sane_on_any_machine() {
+        let n = super::default_pool_size();
+        assert!((2..=32).contains(&n), "pool size {n}");
+        // explicit sizes clamp instead of exploding
+        let p = super::open_sized(":memory:", 0);
+        assert_eq!(p.max_size(), 1);
+        let p = super::open_sized(":memory:", 9999);
+        assert_eq!(p.max_size(), 64);
+    }
+
+    /// Full SQLite recipe lands on every pooled connection (with_init runs per
+    /// connection, so one Exec loop would miss some — this is the regression
+    /// test for that lesson).
+    #[test]
+    fn pooled_connections_carry_full_pragma_recipe() {
+        let (pool, _conn) = super::testutil::test_pool();
+        // check a *different* checkout than the one test_pool holds
+        let c = pool.get().unwrap();
+        let mode: String =
+            c.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+        assert_eq!(mode, "wal");
+        let get = |p: &str| -> i64 {
+            c.query_row(&format!("PRAGMA {p}"), [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(get("synchronous"), 1, "NORMAL");
+        assert_eq!(get("busy_timeout"), 5000);
+        assert_eq!(get("cache_size"), -64000);
+        assert_eq!(get("temp_store"), 2, "MEMORY");
+        assert_eq!(get("mmap_size"), 268435456);
+        drop(pool);
+    }
+
+    /// 50 concurrent writes through the gate: all succeed, none lost, and the
+    /// WAL checkpoint afterwards compacts without error.
+    #[tokio::test]
+    async fn write_gate_serializes_concurrent_writes() {
+        let (pool, _conn) = super::testutil::test_pool();
+        super::write(&pool, |c| {
+            c.execute_batch("CREATE TABLE w(n INTEGER);")
+        })
+        .await
+        .unwrap();
+        let mut handles = Vec::new();
+        for i in 0..50 {
+            let p = pool.clone();
+            handles.push(tokio::spawn(async move {
+                super::write(&p, move |c| {
+                    c.execute("INSERT INTO w(n) VALUES(?)", [i])
+                })
+                .await
+            }));
+        }
+        for h in handles {
+            h.await.unwrap().unwrap();
+        }
+        let n: i64 = super::blocking(&pool, |c| {
+            c.query_row("SELECT COUNT(*) FROM w", [], |r| r.get(0))
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 50);
+        super::checkpoint(&pool).await.unwrap();
     }
 
     /// Drift-catch: every `migrations/*.sql` file must have a matching

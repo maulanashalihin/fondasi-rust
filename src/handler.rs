@@ -644,7 +644,7 @@ mod coverage_tests {
             r2d2_sqlite::SqliteConnectionManager::file("/proc/definitely-not-here-12345/x.db");
         // min_idle(0): stay lazy so build succeeds; the first checkout fails instead.
         // connection_timeout tiny: r2d2 defaults to 30s of retrying a dead DB.
-        state.pool = std::sync::Arc::new(
+        state.pool = crate::db::Pool::from_raw(
             r2d2::Pool::builder()
                 .max_size(1)
                 .min_idle(Some(0))

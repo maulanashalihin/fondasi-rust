@@ -129,7 +129,7 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
-    let id = match db::blocking(&pool, move |c| db::notes::create(c, u.id, &title, &body)).await {
+    let id = match db::write(&pool, move |c| db::notes::create(c, u.id, &title, &body)).await {
         Ok(id) => id,
         Err(_) => {
             if want_json {
@@ -185,7 +185,7 @@ async fn update(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>, axum::
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
-    if db::blocking(&pool, move |c| db::notes::update(c, id, u.id, &title, &body)).await.is_err() {
+    if db::write(&pool, move |c| db::notes::update(c, id, u.id, &title, &body)).await.is_err() {
         if want_json {
             return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note update failed"})).into_response();
         }
@@ -204,7 +204,7 @@ async fn delete(State(s): State<AppState>, ctx: Ctx, axum::extract::Query(q): ax
     let is_hx = ctx.headers.contains_key("hx-request");
     let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let pool = s.pool.clone();
-    if db::blocking(&pool, move |c| db::notes::delete(c, id, u.id)).await.is_err() {
+    if db::write(&pool, move |c| db::notes::delete(c, id, u.id)).await.is_err() {
         if want_json {
             return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note delete failed"})).into_response();
         }

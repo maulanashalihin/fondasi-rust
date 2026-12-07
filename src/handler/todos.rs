@@ -85,7 +85,7 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<C
     }
     let title = f.title.clone();
     let pool = s.pool.clone();
-    let id = match db::blocking(&pool, move |c| db::todos::create(c, u.id, &title)).await {
+    let id = match db::write(&pool, move |c| db::todos::create(c, u.id, &title)).await {
         Ok(id) => id,
         Err(_) => {
             if want_json {
@@ -112,7 +112,7 @@ async fn toggle(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> imp
     let is_hx = ctx.headers.contains_key("hx-request");
     let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let pool = s.pool.clone();
-    if db::blocking(&pool, move |c| db::todos::toggle(c, id, u.id)).await.is_err() {
+    if db::write(&pool, move |c| db::todos::toggle(c, id, u.id)).await.is_err() {
         if want_json {
             return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "todo toggle failed"})).into_response();
         }
@@ -137,7 +137,7 @@ async fn delete(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> imp
     let is_hx = ctx.headers.contains_key("hx-request");
     let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let pool = s.pool.clone();
-    if db::blocking(&pool, move |c| db::todos::delete(c, id, u.id)).await.is_err() {
+    if db::write(&pool, move |c| db::todos::delete(c, id, u.id)).await.is_err() {
         if want_json {
             return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "todo delete failed"})).into_response();
         }

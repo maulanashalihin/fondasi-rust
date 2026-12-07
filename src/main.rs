@@ -38,14 +38,20 @@ async fn main() {
         tracing_subscriber::fmt().json().with_env_filter(filter).init();
     }
 
-    let pool = db::open(&cfg.db_path);
+    let pool_size = if cfg.db_pool_size > 0 {
+        cfg.db_pool_size as usize
+    } else {
+        db::default_pool_size()
+    };
+    tracing::info!("sqlite pool: {pool_size} read connections + 1 writer gate");
+    let pool = db::open_sized(&cfg.db_path, pool_size);
     db::migrate(&pool);
     db::set_slow_threshold(cfg.slow_query_ms);
     assets::load("./web/static");
     // Purge expired/used tokens on every boot (daily cron covers the rest).
     {
         let p = pool.clone();
-        match db::blocking(&p, |c| db::purge::purge(c)).await {
+        match db::write(&p, |c| db::purge::purge(c)).await {
             Ok((s, r, v)) if s + r + v > 0 => {
                 tracing::info!("purge: removed sessions={s} resets={r} verifications={v}")
             }
@@ -64,6 +70,21 @@ async fn main() {
     };
     // Async mail queue (drains jobs.mail in the background, 1s poll).
     tokio::spawn(jobs::start(pool.clone(), state.mail.clone()));
+    // Single-writer best practice: periodic WAL checkpoint (every 5 min) so the
+    // -wal file doesn't grow without bound under write-heavy load. Goes through
+    // the write gate, so it never races a write.
+    tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+            loop {
+                tick.tick().await;
+                if let Err(e) = db::checkpoint(&pool).await {
+                    tracing::warn!("wal checkpoint failed: {e}");
+                }
+            }
+        }
+    });
     let app = handler::router(state)
         .layer(crate::middleware::recover::layer())
         .layer(axmw::from_fn(crate::middleware::requestid::request_id))

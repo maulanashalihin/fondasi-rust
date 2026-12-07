@@ -48,6 +48,11 @@ pub struct Config {
     /// `SLOW_QUERY_MS=100` is a sane prod default; dev stays quiet.
     /// All DB access funnels through `db::blocking()`, which does the timing.
     pub slow_query_ms: i64,
+    /// Read-pool size (`DB_POOL_SIZE`). 0 = automatic: one connection per
+    /// logical CPU (see `db::default_pool_size()`), so every VPS size gets
+    /// the right number without editing config. Set explicitly only to
+    /// overrule the default (tiny VPS, shared box, load experiments).
+    pub db_pool_size: i64,
     /// Serve JSON when `Accept: application/json` on list pages
     /// (todos/notes). Same handlers, no extra routes.
     /// `ENABLE_JSON_API=true` opts in (default off: HTML-first starter).
@@ -137,6 +142,7 @@ impl Config {
                 _ => AccessLogMode::On,
             },
             slow_query_ms: get_int("SLOW_QUERY_MS", 0),
+            db_pool_size: get_int("DB_POOL_SIZE", 0),
             enable_json_api: get_bool("ENABLE_JSON_API", false),
             log_level: get("LOG_LEVEL", "info"),
             trust_proxy: get_bool("TRUST_PROXY", false),
@@ -325,6 +331,7 @@ mod tests {
             require_email_verification: true,
             access_log: AccessLogMode::On,
             slow_query_ms: 0,
+            db_pool_size: 0,
             enable_json_api: false,
             log_level: "info".into(),
             trust_proxy: false,

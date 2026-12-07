@@ -39,7 +39,7 @@ pub async fn load_user(State(pool): State<db::Pool>, mut req: Request, next: Nex
                 Some(u) if db::sessions::is_expired(u.expires_at) => {
                     let pool3 = pool.clone();
                     let h = hash.clone();
-                    let _ = db::blocking(&pool3, move |c| db::sessions::delete(c, &h)).await;
+                    let _ = db::write(&pool3, move |c| db::sessions::delete(c, &h)).await;
                 }
                 Some(u) => {
                     req.extensions_mut().insert(User { id: u.id, email: u.email, name: u.name, role: u.role });

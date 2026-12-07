@@ -124,7 +124,7 @@ async fn register_post(
     let mut name = f.name.trim().to_string();
     name.truncate(60);
     let created: Result<i64, String> =
-        db::blocking(&pool, move |c| db::users::create(c, &email, &name, &hash).map_err(|e| e.to_string())).await;
+        db::write(&pool, move |c| db::users::create(c, &email, &name, &hash).map_err(|e| e.to_string())).await;
     let uid = match created {
         Ok(id) => id,
         Err(_) => {
@@ -140,7 +140,7 @@ async fn register_post(
         let (raw, hash_tok) = auth::token::new_token();
         let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
         let pool2 = s.pool.clone();
-        let wrote = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, uid, exp)).await;
+        let wrote = db::write(&pool2, move |c| db::sessions::create(c, &hash_tok, uid, exp)).await;
         if wrote.is_err() {
             return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("registration failed".to_string()));
         }
@@ -150,7 +150,7 @@ async fn register_post(
     }
     let (raw, hash_tok) = auth::token::new_token();
     let pool2 = s.pool.clone();
-    let wrote = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+    let wrote = db::write(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
     if wrote.is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("registration failed".to_string()));
     }
@@ -239,7 +239,7 @@ async fn login_post(
     let ttl = if f.remember == "1" { auth::token::REMEMBER_TTL_SECS } else { auth::token::LOGIN_TTL_SECS };
     let exp = db::sessions::expiry_secs(ttl);
     let pool2 = s.pool.clone();
-    let wrote = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, u.id, exp)).await;
+    let wrote = db::write(&pool2, move |c| db::sessions::create(c, &hash_tok, u.id, exp)).await;
     if wrote.is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("login failed".to_string()));
     }
@@ -252,7 +252,7 @@ async fn logout(State(s): State<AppState>, req: Request) -> Resp {
     if let Some(raw) = crate::cookies::get(req.headers(), SESSION_COOKIE) {
         let hash = auth::token::hash_token(&raw);
         let pool = s.pool.clone();
-        let _ = db::blocking(&pool, move |c| db::sessions::delete(c, &hash)).await;
+        let _ = db::write(&pool, move |c| db::sessions::delete(c, &hash)).await;
     }
     clear_session(&mut headers);
     mw::flash::set_flash(&mut headers, "info", "Logged out.");
@@ -418,7 +418,7 @@ async fn fetch_google_profile(access_token: &str) -> Result<GoogleProfile, Strin
 /// Find by google_id, link by email, else create a verified user
 /// (empty password_hash: OAuth-only until forgot-password sets one).
 async fn find_or_create_google(pool: &db::Pool, profile: GoogleProfile) -> Result<i64, String> {
-    db::blocking(pool, move |c| {
+    db::write(pool, move |c| {
         if let Some(u) = db::users::by_google_id(c, &profile.id).map_err(|e| e.to_string())? {
             return Ok(u.id);
         }
@@ -497,7 +497,7 @@ async fn google_callback(
     let (raw, hash_tok) = auth::token::new_token();
     let exp = db::sessions::expiry_secs(auth::token::SESSION_TTL_SECS);
     let pool2 = s.pool.clone();
-    let wrote = db::blocking(&pool2, move |c| db::sessions::create(c, &hash_tok, user_id, exp)).await;
+    let wrote = db::write(&pool2, move |c| db::sessions::create(c, &hash_tok, user_id, exp)).await;
     if wrote.is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("login failed".to_string()));
     }
@@ -545,7 +545,7 @@ async fn forgot_post(
         let (raw, hash_tok) = auth::token::new_token();
         let uid = u.id;
         let pool2 = s.pool.clone();
-        let wrote = db::blocking(&pool2, move |c| db::resets::create_reset(c, &hash_tok, uid)).await;
+        let wrote = db::write(&pool2, move |c| db::resets::create_reset(c, &hash_tok, uid)).await;
         if wrote.is_err() {
             return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("request failed".to_string()));
         }
@@ -612,7 +612,7 @@ async fn reset_post(
     };
     let pool2 = s.pool.clone();
     let h2 = auth::token::hash_token(&f.token);
-    let wrote = db::blocking(&pool2, move |c| {
+    let wrote = db::write(&pool2, move |c| {
         // One transaction: a crash between statements must not leave a
         // half-applied reset (new password + reusable token).
         let tx = c.transaction()?;
@@ -660,7 +660,7 @@ async fn verify(
     };
     let pool2 = s.pool.clone();
     let h2 = h.clone();
-    let wrote = db::blocking(&pool2, move |c| {
+    let wrote = db::write(&pool2, move |c| {
         let tx = c.transaction()?;
         db::users::mark_verified(&tx, uid)?;
         db::verifications::mark_verification_used(&tx, &h2)?;
@@ -712,7 +712,7 @@ async fn verify_resend_post(
             let (raw, hash_tok) = auth::token::new_token();
             let uid = u.id;
             let pool2 = s.pool.clone();
-            let wrote = db::blocking(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
+            let wrote = db::write(&pool2, move |c| db::verifications::create_verification(c, &hash_tok, uid)).await;
             if wrote.is_err() {
                 return (StatusCode::INTERNAL_SERVER_ERROR, HeaderMap::new(), Html("request failed".to_string()));
             }
