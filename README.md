@@ -497,7 +497,8 @@ changes. If you can point at a file, you can deploy.
 - [ ] `EMAIL_DRIVER` is real (`smtp`/`resend`/`cloudflare`) — the app
       refuses to boot in prod with `log`
 - [ ] `BASE_URL` is your `https://` domain (also required at boot)
-- [ ] Daily backup cron active (set up by the deploy prompt)
+- [ ] Backup safety net active per deploy prompt (daily dumps when
+      litestream=none, else litestream file/s3) + pre-deploy snapshot
 - [ ] Restore drill done once: copy the newest backup to `/tmp`, run
       `PRAGMA integrity_check` → ok (a backup you never restored is a guess)
 - [ ] HTTPS in front (Cloudflare or Caddy) — required for Secure cookies + CSRF

@@ -185,9 +185,10 @@ pub fn migrate(pool: &Pool) {
 }
 
 /// Slow-query threshold in ms (mirrors Go `SLOW_QUERY_MS`, 0 = off).
-/// Set once at boot from config; every `blocking()` call slower than this
-/// logs a warn (Go wraps sql.DB; here all DB access funnels through
-/// `blocking()`, so coverage is equivalent).
+/// Set once at boot from config; every `blocking()`/`write()` call slower
+/// than this logs a warn split into queued vs executing time (Go wraps
+/// sql.DB; here all DB access funnels through these two, so coverage is
+/// equivalent).
 static SLOW_MS: AtomicI64 = AtomicI64::new(0);
 
 pub fn set_slow_threshold(ms: i64) {
@@ -198,6 +199,10 @@ pub fn set_slow_threshold(ms: i64) {
 /// directly on an async worker (would stall the reactor).
 /// The closure gets `&mut Connection` so multi-statement writes can use
 /// `c.transaction()`; read-only closures keep working unchanged.
+/// Slow calls log `duration_ms` (threshold `SLOW_QUERY_MS`) split into
+/// `queued_ms` (spawn scheduling + pool checkout) vs `exec_ms` (the closure
+/// itself) — lock/queue contention and genuinely slow SQL look identical
+/// in a single number, and this split tells them apart.
 ///
 /// READS use this. WRITES must use `write()` instead (writer thread) —
 /// same signature, one-word change at the call site. Missing a write site is
@@ -209,21 +214,21 @@ where
     E: std::fmt::Display + Send + 'static,
 {
     let pool = pool.clone();
-    let start = Instant::now();
+    let enqueued = Instant::now();
     let out = tokio::task::spawn_blocking(move || {
-        let mut conn = pool.get().map_err(|e| e.to_string())?;
-        f(&mut conn).map_err(|e| e.to_string())
+        let mut conn = match pool.get().map_err(|e| e.to_string()) {
+            Ok(c) => c,
+            Err(e) => return (Err(e), 0),
+        };
+        let t_exec = Instant::now();
+        let r = f(&mut conn).map_err(|e| e.to_string());
+        (r, t_exec.elapsed().as_millis() as i64)
     })
     .await
     .map_err(|e| e.to_string())?;
-    let threshold = SLOW_MS.load(Ordering::Relaxed);
-    if threshold > 0 {
-        let ms = start.elapsed().as_millis() as i64;
-        if ms >= threshold {
-            tracing::warn!(duration_ms = ms, threshold_ms = threshold, "slow query");
-        }
-    }
-    out
+    let (r, exec_ms) = out;
+    time_slow_split(enqueued, exec_ms);
+    r
 }
 
 /// Ping for /healthz.
@@ -263,24 +268,54 @@ where
     T: Send + 'static,
     E: std::fmt::Display + Send + 'static,
 {
+    let start = Instant::now();
     let (tx, rx) = tokio::sync::oneshot::channel();
     let job: Job = Box::new(move |conn: &mut rusqlite::Connection| {
+        let t_exec = Instant::now();
         let out = f(conn).map_err(|e| e.to_string());
-        let _ = tx.send(out);
+        let _ = tx.send((out, t_exec.elapsed().as_millis() as i64));
     });
     pool.write_tx
         .send(job)
         .await
         .map_err(|_| "db writer gone".to_string())?;
-    rx.await.map_err(|_| "db writer gone".to_string())?
+    let (out, exec_ms) = rx.await.map_err(|_| "db writer gone".to_string())?;
+    time_slow_split(start, exec_ms);
+    out
 }
 
-/// Checkpoint the WAL back into the main DB file and restart it from zero.
-/// Auto-checkpoint runs every ~1000 pages, but under write-heavy load the -wal
-/// file still grows without bound — run this every few minutes from a
-/// background task (goes through the writer thread, so it never races a write).
-pub async fn checkpoint(pool: &Pool) -> Result<(), String> {
-    write(pool, |c| c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")).await
+/// Best-effort WAL checkpoint (PASSIVE): fold whatever `-wal` frames are
+/// safe into the main DB file right now, skipping anything a reader or
+/// writer (or litestream's tail snapshot) currently pins. PASSIVE never
+/// waits and never takes an exclusive lock, so it can never stall the
+/// writer thread or trip the slow-query warn — the property that matters
+/// here (backup/replication stays secondary to serving traffic).
+/// Auto-checkpoint (every ~1000 pages) already bounds growth; this just
+/// keeps the file small on a schedule. Returns
+/// (busy, wal_frames, checkpointed_frames) like the pragma does.
+pub async fn checkpoint(pool: &Pool) -> Result<(i64, i64, i64), String> {
+    write(pool, |c| {
+        c.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| {
+            Ok::<_, rusqlite::Error>((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+    })
+    .await
+}
+
+fn time_slow_split(start: Instant, exec_ms: i64) {
+    let threshold = SLOW_MS.load(Ordering::Relaxed);
+    if threshold > 0 {
+        let total_ms = start.elapsed().as_millis() as i64;
+        if total_ms >= threshold {
+            tracing::warn!(
+                duration_ms = total_ms,
+                threshold_ms = threshold,
+                queued_ms = (total_ms - exec_ms).max(0),
+                exec_ms = exec_ms,
+                "slow query"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

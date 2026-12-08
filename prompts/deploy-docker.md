@@ -74,15 +74,17 @@ Steps:
    no errors. The purge of expired tokens runs on every boot (check the
    log line "purge: removed ..."). Migrations run automatically at boot
    (refinery embeds them in the binary — no migrations dir needed).
-9. Set up the daily purge+backup cron (SQLite has no replicas here — this
-   is the only safety net). The DB file is directly on the host, so back
-   it up live with the host's sqlite3 (`apt install -y sqlite3` if
-   missing — the container itself has no sqlite3):
-   ```
-   (crontab -l 2>/dev/null; echo '0 3 * * * sqlite3 /var/lib/APP_NAME/app.db "DELETE FROM sessions WHERE expires_at < strftime('\%s','\''now'\''); DELETE FROM password_resets WHERE expires_at < strftime('\%s','\''now'\'') OR used_at IS NOT NULL; DELETE FROM email_verifications WHERE expires_at < strftime('\%s','\''now'\'') OR used_at IS NOT NULL;" && sqlite3 /var/lib/APP_NAME/app.db ".backup /var/backups/APP_NAME-daily-$(date +\%F).db" && ls -1t /var/backups/APP_NAME-daily-* | tail -n +8 | xargs -r rm -f') | crontab -
-   ```
-   Keeps 7 daily dumps. Offsite copy (rclone/restic) is strongly
-   recommended on top — say so in your report if you didn't set one up.
+9. Set up the daily backup cron (SQLite has no replicas here — this
+    is the only safety net). Token purge needs NO cron: the app purges
+    expired sessions/tokens hourly in-app. The DB file is directly on
+    the host, so back it up live with the host's sqlite3
+    (`apt install -y sqlite3` if missing — the container itself has no
+    sqlite3):
+    ```
+    (crontab -l 2>/dev/null; echo '0 4 * * * sqlite3 /var/lib/APP_NAME/app.db ".backup /var/backups/APP_NAME-daily-$(date +\%F).db" && ls -1t /var/backups/APP_NAME-daily-* | tail -n +8 | xargs -r rm -f') | crontab -
+    ```
+    Keeps 7 daily dumps. Offsite copy (rclone/restic) is strongly
+    recommended on top — say so in your report if you didn't set one up.
 10. Save these lines to a file called `deploy.env` in my local
     project root (NOT on the server) and make sure it is gitignored.
     Use the actual values from above (not the placeholders):

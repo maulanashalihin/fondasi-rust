@@ -79,13 +79,29 @@ pub async fn run_once(pool: &db::Pool, sender: &Arc<dyn mail::Sender>) -> bool {
     true
 }
 
-/// Poller: 1s ticker, drains the queue each tick (mirrors Go jobs.Start).
-/// Clone the pool + sender and tokio::spawn this at boot.
+/// Poller: drains the queue each tick, backs off when idle (mirrors Go jobs.Start).
+/// Busy stays at ~1s latency; long-idle settles at 10s so the DB gets quiet
+/// windows (and litestream gets clean frames). Clone the pool + sender and
+/// tokio::spawn this at boot.
 pub async fn start(pool: db::Pool, sender: Arc<dyn mail::Sender>) {
-    let mut t = tokio::time::interval(std::time::Duration::from_secs(1));
+    let mut idle: u32 = 0;
     loop {
-        t.tick().await;
-        while run_once(&pool, &sender).await {}
+        let mut worked = false;
+        while run_once(&pool, &sender).await {
+            worked = true;
+        }
+        if worked {
+            idle = 0;
+        } else {
+            idle = idle.saturating_add(1);
+            let delay = match idle {
+                0..=2 => 1,
+                3..=5 => 2,
+                6..=8 => 5,
+                _ => 10,
+            };
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        }
     }
 }
 

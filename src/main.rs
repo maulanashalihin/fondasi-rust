@@ -49,7 +49,9 @@ async fn main() {
     db::migrate(&pool);
     db::set_slow_threshold(cfg.slow_query_ms);
     assets::load("./web/static");
-    // Purge expired/used tokens on every boot (daily cron covers the rest).
+    // Purge expired/used tokens on every boot + hourly (no scheduled purge
+    // job by decision Dec 2026 — in-app is the only cleanup; dead rows
+    // between ticks just sit, all reads filter by expiry, harmless).
     {
         let p = pool.clone();
         match db::write(&p, |c| db::purge::purge(c)).await {
@@ -69,19 +71,37 @@ async fn main() {
         public_dir: "./web/public".to_string(),
         started_at: std::time::Instant::now(),
     };
-    // Async mail queue (drains jobs.mail in the background, 1s poll).
+    // Async mail queue (drains jobs.mail in the background, adaptive poll).
     tokio::spawn(jobs::start(pool.clone(), state.mail.clone()));
-    // Single-writer best practice: periodic WAL checkpoint (every 5 min) so the
-    // -wal file doesn't grow without bound under write-heavy load. Goes through
-    // the writer thread, so it never races a write.
+    // Hourly hygiene: purge expired tokens + best-effort WAL checkpoint
+    // (PASSIVE). Purge keeps the auth tables small between deploys without
+    // any cron; checkpoint keeps the -wal small without ever stalling the
+    // writer (backup/replication stays secondary to serving traffic).
+    // Goes through the writer thread, so it never races a write.
     tokio::spawn({
         let pool = pool.clone();
         async move {
-            let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+            // The first tick fires immediately: skip it. Boot already purged
+            // above; first real run happens an hour later.
+            tick.tick().await;
             loop {
                 tick.tick().await;
-                if let Err(e) = db::checkpoint(&pool).await {
-                    tracing::warn!("wal checkpoint failed: {e}");
+                match db::write(&pool, |c| db::purge::purge(c)).await {
+                    Ok((s, r, v)) if s + r + v > 0 => {
+                        tracing::info!("purge: removed sessions={s} resets={r} verifications={v}")
+                    }
+                    Err(e) => tracing::warn!("purge failed: {e}"),
+                    _ => {}
+                }
+                match db::checkpoint(&pool).await {
+                    Ok((0, _, n)) if n > 0 => tracing::info!("wal checkpoint: {n} frames"),
+                    // PASSIVE skips whatever is pinned (traffic, litestream's tail
+                    // snapshot) and reports it here — no waiting, no stall.
+                    // Next tick retries.
+                    Ok((busy, _, _)) if busy != 0 => tracing::debug!("wal checkpoint busy"),
+                    Err(e) => tracing::warn!("checkpoint failed: {e}"),
+                    _ => {}
                 }
             }
         }

@@ -19,7 +19,7 @@ Placeholders to replace:
 Build strategy: cross-compile LOCALLY with zig (~1 min on a fast laptop,
 ~12s incremental), then scp the binary up. Never `cargo build` on the
 server (slow, and the server needs no Rust toolchain at all — only the
-sqlite3 CLI for the backup cron). Total deploy: 1-3 minutes.
+sqlite3 CLI for backups). Total deploy: 1-3 minutes.
 Works from macOS, Linux, and Windows (Windows uses cargo-zigbuild +
 scp — see steps 5-6; no rsync needed).
 
@@ -46,7 +46,7 @@ Steps:
    Verify: `zig --version` and `rustup target list --installed`
    shows the gnu target.
 2. SSH into the server. Install only the sqlite3 CLI:
-   `sudo apt-get install -y sqlite3` (backup cron only; the app uses
+   `sudo apt-get install -y sqlite3` (pre-update snapshots / daily dumps only; the app uses
    bundled SQLite, no Rust toolchain, no build tools needed server-side).
 3. Create a system user + directories:
    `useradd -r -s /usr/sbin/nologin APP_NAME`,
@@ -183,13 +183,12 @@ Steps:
     boot (check the log line "purge: removed ...").
     - HASHED-ASSET CHECK: fetch the homepage HTML, extract every
       `/static/*.<hash>.*` URL, curl each one: all must be 200.
-12. Backups: a purge cron (ALWAYS) + one replica decision (ask first).
-    a. Install the purge cron — token hygiene, always needed whether or not
-       there are backups (the app also purges on boot, but a long-running
-       server needs this). Needs sqlite3 on the server:
-       ```
-       (crontab -l 2>/dev/null; echo '0 3 * * * sqlite3 /var/lib/APP_NAME/app.db "DELETE FROM sessions WHERE expires_at < strftime('\''\%s'\'','\''now'\''); DELETE FROM password_resets WHERE expires_at < strftime('\''\%s'\'','\''now'\'') OR used_at IS NOT NULL; DELETE FROM email_verifications WHERE expires_at < strftime('\''\%s'\'','\''now'\'') OR used_at IS NOT NULL;"') | crontab -
-       ```
+12. Backups: hourly in-app purge (ALWAYS, no cron) + one replica decision (ask first).
+    a. No purge cron — the app purges expired sessions/tokens hourly
+       in-app (boot + every hour, via the writer thread). A quiet cron is
+       one more silent-failure surface (a 03:00 job once failed for weeks
+       unnoticed as the wrong user), so do NOT install one. Verify with
+       the log line "purge: removed ..." after the first hour of uptime.
     b. Ask the user (stop and wait — like step 7). Litestream replicates
        SQLite continuously: point-in-time recovery with seconds of data loss
        instead of a day. The repo ships the config template

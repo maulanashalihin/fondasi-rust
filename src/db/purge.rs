@@ -1,6 +1,6 @@
 use rusqlite::{Connection, params};
 
-/// Delete expired/used tokens. Called on every boot + daily cron.
+/// Delete expired/used tokens. Called on every boot + hourly (in-app).
 /// Returns the (sessions, resets, verifications) removed.
 pub fn purge(conn: &Connection) -> rusqlite::Result<(u64, u64, u64)> {
     let s = super::exec_cached(conn, 

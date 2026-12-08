@@ -198,6 +198,6 @@ the agent generates MUST meet this bar:
 
 ## Deploy
 
-- Follow `prompts/*.md` exactly (systemd or Docker, back up first, daily purge+backup cron).
+- Follow `prompts/*.md` exactly (systemd or Docker, back up first, no purge cron — hourly in-app purge covers it).
 - Migrations are embedded (rusqlite_migration) — no migrations folder on the server.
 - Static dir is copied along (hashed + manifest from build.rs).
