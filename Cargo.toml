@@ -33,6 +33,10 @@ lettre = { version = "0.11", default-features = false, features = ["builder", "h
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "stream", "rustls-tls"] }
 askama = "0.14.0"
 tokio-stream = "0.1"
+http = "1"
+hyper = { version = "1" }
+hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

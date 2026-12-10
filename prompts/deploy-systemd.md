@@ -159,6 +159,7 @@ Steps:
    ExecStart=/opt/APP_NAME/server
    Restart=on-failure
    RestartSec=5
+   LimitNOFILE=65536
    NoNewPrivileges=true
    ProtectSystem=strict
    ProtectHome=true
