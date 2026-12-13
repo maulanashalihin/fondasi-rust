@@ -41,7 +41,18 @@ struct Layout {
     csrf: String,
     flash: Option<FlashMsg>,
     toast_init: String,
+    main_class: &'static str,
     body: String,
+}
+
+/// Landing pages (guest home) get the wide marketing container; app and
+/// auth pages keep the narrow reading column.
+fn main_class(ctx: &Ctx) -> &'static str {
+    if ctx.title == "home" && ctx.user.is_none() {
+        "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8"
+    } else {
+        "mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8"
+    }
 }
 
 fn js_string(s: &str) -> String {
@@ -91,6 +102,7 @@ pub fn page(ctx: &Ctx, body: String) -> String {    Layout {
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone().map(FlashMsg::from),
         toast_init: flash_toast_call(ctx.flash.as_ref()),
+        main_class: main_class(ctx),
         body,
     }
     .render()
