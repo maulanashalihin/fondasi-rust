@@ -200,9 +200,10 @@ form.htmx-request .htmx-indicator {
    hero, fading out by 70%. Plain CSS (background-image) so no inline style
    attribute is needed. */
 .beui-hero-glow {
-	background-image: radial-gradient(700px 320px at 50% -10%, color-mix(in oklch, var(--accent) 16%, transparent), transparent 70%);
-	/* Feather the side edges: the section is container-width, so without a
-	   mask the glow ends in a visible vertical line. */
+	background-image: radial-gradient(700px 320px at 50% 38%, color-mix(in oklch, #F46623 16%, transparent), transparent 70%);
+	/* Feather the side edges: the glow layer can be narrower than the
+	   ellipse at some widths, so fade the sides instead of ending in a
+	   visible vertical line. */
 	-webkit-mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
 	mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
 }
