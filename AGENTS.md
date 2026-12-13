@@ -194,7 +194,9 @@ the agent generates MUST meet this bar:
   BUILT CSS (`grep` `web/static/app.css`) and measure the affected
   computed spacing/size in the browser. Classes that live only in Rust
   strings are never scanned/generated — a footer once sat flush against
-  its cards this way (`pb-12` existed only in `templates.rs`).
+  its cards this way (`pb-12` existed only in `templates.rs`); the guard
+  test `no_tailwind_classes_in_rust_sources` fails the suite if a utility
+  string reappears in `src/**/*.rs`.
 - Every control needs visible verified states: default, hover, focus
   (`focus-visible` ring), active/pressed, disabled, and empty. Screenshot
   the states, don't assume.

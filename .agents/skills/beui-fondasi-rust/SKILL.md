@@ -334,7 +334,9 @@ todos/notes/profile → logout). A 200 error-fragment on failed HTMX
 validation is expected, not an error. After any CSS/template change:
 grep the BUILT `web/static/app.css` for every new utility class and
 measure the affected computed spacing/size in the browser — a class
-written in source is not proof it generated. Audit before finishing: no
+written in source is not proof it generated. The same goes for sources:
+no `class="` or utility strings anywhere in `src/**/*.rs` (enforced by
+`templates::tests::no_tailwind_classes_in_rust_sources`). Audit before finishing: no
 `gray-`/`red-`/`green-` classes and no `dark:` variants in
 `web/templates/*.html` except the theme-icon `dark:hidden`/`dark:block`
 split (Google SVG fills and the logo tile hex are the only exceptions,

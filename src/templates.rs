@@ -280,6 +280,66 @@ mod tests {
     }
 
     #[test]
+    fn no_tailwind_classes_in_rust_sources() {
+        // Presentation classes belong in web/templates/**/*.html (the only
+        // files Tailwind scans). A utility string buried in Rust silently
+        // never generates — this guard keeps that class of bug out.
+        // Needles are assembled at runtime so this test's own source does
+        // not contain the forbidden literals.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    collect(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        collect(&root, &mut files);
+        assert!(!files.is_empty());
+        // Needles are assembled from char arrays so this test's own source
+        // never contains the forbidden literals contiguously.
+        fn needle(chars: &[char]) -> String {
+            chars.iter().collect()
+        }
+        let needles: Vec<String> = vec![
+            needle(&['c', 'l', 'a', 's', 's', '=', '"']),
+            needle(&['"', 'm', 'x', '-']),
+            needle(&['"', 'w', '-', 'f', 'u', 'l', 'l']),
+            needle(&['"', 'm', 'a', 'x', '-', 'w', '-']),
+            needle(&['"', 'm', 'i', 'n', '-', 'h', '-']),
+            needle(&['"', 'r', 'o', 'u', 'n', 'd', 'e', 'd', '-']),
+            needle(&['"', 'b', 'o', 'r', 'd', 'e', 'r', '-']),
+            needle(&['"', 'b', 'g', '-']),
+            needle(&['"', 'p', 'x', '-']),
+            needle(&['"', 'p', 'y', '-']),
+            needle(&['"', 'p', 't', '-']),
+            needle(&['"', 'p', 'b', '-']),
+            needle(&['"', 'f', 'o', 'n', 't', '-']),
+            needle(&['"', 't', 'e', 'x', 't', '-', 's', 'm']),
+            needle(&['"', 't', 'e', 'x', 't', '-', 'b', 'a', 's', 'e']),
+            needle(&['"', 'f', 'l', 'e', 'x', ' ']),
+            needle(&['"', 'g', 'r', 'i', 'd', ' ']),
+            needle(&['"', 'h', 'i', 'd', 'd', 'e', 'n']),
+            needle(&['"', 'b', 'l', 'o', 'c', 'k']),
+        ];
+        for f in &files {
+            let text = std::fs::read_to_string(f).unwrap_or_default();
+            for n in &needles {
+                assert!(
+                    !text.contains(n.as_str()),
+                    "Tailwind class string {:?} found in {} — classes belong in templates",
+                    n,
+                    f.display()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn flash_toast_call_maps_kinds() {
         let f = Flash { kind: "success".into(), msg: "yay".into() };
         assert_eq!(flash_toast_call(Some(&f)), r#"pushToast({kind:"success",title:"Done",description:"yay"})"#);
