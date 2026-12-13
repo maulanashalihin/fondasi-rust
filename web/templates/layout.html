@@ -12,7 +12,7 @@
 </head><body class="min-h-screen bg-background font-sans text-foreground antialiased">
 <a href="#main" class="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-card focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-ring">skip to content</a>
 <div id="global-loading" class="htmx-indicator pointer-events-none fixed left-1/2 top-3 z-50 -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs font-medium text-muted-foreground shadow-sm backdrop-blur" role="status"><span class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border border-t-foreground" aria-hidden="true"></span>loading…</div>
-<div x-data="fondasiShell" x-effect="document.body.classList.toggle('overflow-hidden', drawer)" @keydown.escape.window="drawer = false"{% match user %}{% when Some with (u) %} class="beui-sidebar-content"{% when None %}{% endmatch %}>
+<div x-data="fondasiShell" x-effect="document.body.classList.toggle('overflow-hidden', drawer)" @keydown.escape.window="drawer = false" class="{{ shell_class }}">
 {% match user %}{% when Some with (u) %}{% include "_sidebar.html" %}{% include "_drawer.html" %}{% include "_authed_header.html" %}{% when None %}{% if is_auth %}<div class="absolute inset-x-0 top-0 flex justify-end p-4 sm:p-6">{% include "_theme_toggle.html" %}</div>{% else %}<header class="relative z-40">
 <div class="relative mx-auto flex min-h-20 w-full max-w-6xl items-center px-4 sm:px-6">
 <a href="/" class="inline-flex min-h-[44px] items-center gap-2.5" aria-label="fondasi home"><svg class="h-8 w-8 shrink-0" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#171717" stroke="var(--border-strong)" stroke-width="1"></rect><path d="M12.8 20V8h9.7" fill="none" stroke="#FAFAFA" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M12.8 13.6h7.4" fill="none" stroke="#FAFAFA" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"></path><path d="M8.6 25.2h14.8" fill="none" stroke="#F46623" stroke-width="3.2" stroke-linecap="round"></path></svg><span class="text-lg font-semibold tracking-tight text-foreground">fondasi</span></a>
@@ -31,6 +31,7 @@
 <main id="main" class="{{ main_class }}">
 {{ body|safe }}
 </main>
+{% if show_footer %}{% include "_footer.html" %}{% endif %}
 {% include "_toast_stack.html" %}
 </div>
 </body></html>
