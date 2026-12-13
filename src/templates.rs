@@ -41,9 +41,7 @@ struct Layout {
     csrf: String,
     flash: Option<FlashMsg>,
     toast_init: String,
-    main_class: &'static str,
-    shell_class: &'static str,
-    show_footer: bool,
+    is_guest_home: bool,
     is_auth: bool,
     body: String,
 }
@@ -55,30 +53,6 @@ fn is_auth_title(title: &str) -> bool {
         title,
         "login" | "register" | "forgot password" | "reset password" | "verify email" | "resend verification"
     )
-}
-
-/// Landing pages (guest home) get the wide marketing container; app and
-/// auth pages keep the narrow reading column.
-fn main_class(ctx: &Ctx) -> &'static str {
-    if ctx.user.is_none() && is_auth_title(ctx.title) {
-        return "flex min-h-screen items-center justify-center p-6";
-    }
-    if ctx.title == "home" && ctx.user.is_none() {
-        "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8"
-    } else {
-        "mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8"
-    }
-}
-
-/// Shell root classes: authed pages keep the sidebar indent; guest pages
-/// (incl. the footer-terminated landing page) stay plain block flow so the
-/// document ends at the footer instead of stretching a void inside main.
-fn shell_class(ctx: &Ctx) -> &'static str {
-    if ctx.user.is_some() {
-        "beui-sidebar-content"
-    } else {
-        ""
-    }
 }
 
 fn js_string(s: &str) -> String {
@@ -128,9 +102,7 @@ pub fn page(ctx: &Ctx, body: String) -> String {    Layout {
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone().map(FlashMsg::from),
         toast_init: flash_toast_call(ctx.flash.as_ref()),
-        main_class: main_class(ctx),
-        shell_class: shell_class(ctx),
-        show_footer: ctx.user.is_none() && ctx.title == "home",
+        is_guest_home: ctx.user.is_none() && ctx.title == "home",
         is_auth: is_auth_title(ctx.title),
         body,
     }

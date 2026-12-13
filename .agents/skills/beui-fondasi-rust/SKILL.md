@@ -264,11 +264,12 @@ is replaced instantly).
   `input.css`, with `@source not` exclusions for everything else). Classes
   that exist only in Rust strings will not be generated — put JS-state
   styles in plain CSS classes in `input.css` (`.beui-toast-in`,
-  `.beui-sidebar-*` are the patterns). This includes layout-critical
-  utilities returned from Rust helpers (`main_class`/`shell_class` in
-  `templates.rs`): if a spacing/size class exists only there, it silently
-  fails to generate (shipped once as a footer flush against the cards).
-  Put such classes in scanned markup (e.g. `mb-16` on the section) or plain
+  `.beui-sidebar-*` are the patterns). Rust code must pass only semantic
+  state (booleans like `is_auth`/`is_guest_home` in `templates.rs`); the
+  classes themselves belong in the templates — if a spacing/size class
+  exists only in a Rust string it silently fails to generate (shipped
+  once as a footer flush against the cards). Put such classes in scanned
+  markup (e.g. `mb-16` on the section) or plain
   CSS, then grep the built `web/static/app.css` for the utility before
   trusting it. If you add a new text extension
   Tailwind can read, add its `@source not` glob too.
