@@ -392,7 +392,7 @@ mod tests {
     async fn home_anon() {
         let mut t = testsupport::T::new(true);
         let (s, b) = t.get("/").await;
-        assert!(s == StatusCode::OK && b.contains("fondasi starter"), "{b}");
+        assert!(s == StatusCode::OK && b.contains("Ship your first"), "{b}");
         assert!(b.contains("/login"), "{b}");
     }
 
