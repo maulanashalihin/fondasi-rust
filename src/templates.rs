@@ -42,12 +42,25 @@ struct Layout {
     flash: Option<FlashMsg>,
     toast_init: String,
     main_class: &'static str,
+    is_auth: bool,
     body: String,
+}
+
+/// Auth pages (login/register/forgot/reset/verify) use their own shell:
+/// no marketing header, vertically centered card (Dulak AuthLayout pattern).
+fn is_auth_title(title: &str) -> bool {
+    matches!(
+        title,
+        "login" | "register" | "forgot password" | "reset password" | "verify email" | "resend verification"
+    )
 }
 
 /// Landing pages (guest home) get the wide marketing container; app and
 /// auth pages keep the narrow reading column.
 fn main_class(ctx: &Ctx) -> &'static str {
+    if ctx.user.is_none() && is_auth_title(ctx.title) {
+        return "flex min-h-screen items-center justify-center p-6";
+    }
     if ctx.title == "home" && ctx.user.is_none() {
         "mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8"
     } else {
@@ -103,6 +116,7 @@ pub fn page(ctx: &Ctx, body: String) -> String {    Layout {
         flash: ctx.flash.clone().map(FlashMsg::from),
         toast_init: flash_toast_call(ctx.flash.as_ref()),
         main_class: main_class(ctx),
+        is_auth: is_auth_title(ctx.title),
         body,
     }
     .render()

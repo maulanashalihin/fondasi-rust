@@ -111,8 +111,10 @@ registry); these are the patterns to copy:
   Deviations: independent stacked cards (no morphing island pill/swipe),
   instant unmount, flash is one seed toast per page load.
 - **Shell** (`_sidebar.html`, `_drawer.html`, `_authed_header.html`,
-  `_sidebar_nav.html`) — Dulak-style shell for logged-in pages; guests get
-  bare chrome (brand + theme toggle row, no topnav) on every page.
+  `_sidebar_nav.html`) — Dulak-style shell for logged-in pages. Guests get
+  the marketing header on home/errors (transparent, wide container) and a
+  **separate auth shell** on auth pages (no header at all — centered card,
+  corner theme toggle only). Never share one shell across guest and auth.
   Desktop: fixed sidebar expanded 264px / rail 76px (`.beui-sidebar-*` CSS
   in `input.css` keyed off `html.beui-sidebar-collapsed`, set pre-paint by
   `theme.js` from `localStorage fondasi-sidebar`, toggled by `app.js`
@@ -169,8 +171,8 @@ DON'T (each of these has shipped as a bug before):
 - Invent menu/item metrics, paddings, radii, or shadows. If Dulak or be-ui
   has the equivalent (menu rows, toast rows, dialog, dashboard stat),
   copy its class map verbatim and note any deviation in a comment.
-- New palettes, hex colors, or gradients (sole exception: the hero glow
-  `.beui-hero-glow`, feathered with a mask). No `gray-*`/`dark:` shortcuts.
+- New palettes, hex colors, or gradients at all (the guest hero is a plain
+  background — no glow/wash effects). No `gray-*`/`dark:` shortcuts.
 - Centered text on content pages (hero and auth cards only), hover-only
   affordances, placeholder-only labels, fake data (counts must come from
   real queries), demo chrome presented as real (palette, fake notifications).
@@ -191,13 +193,17 @@ same family (list/auth/dashboard) at desktop + 390px in light and dark.
   hover icon button; `hover:border-strong` on the row card.
 - **Dashboard/home authed**: PageHeader greeting ("welcome back" +
   signed-in email) → stat row (real counts) → QuickCard grid. Guest home:
-  centered hero (badge, 4xl/5xl title, `.beui-hero-glow`, pill CTAs) +
-  QuickCard feature grid. See `home.html`.
-- **Auth** (login/register/forgot/reset/verify): bare guest chrome from
-  Layout; centered `max-w-sm` column (wrapper `mx-auto mt-4 sm:mt-8`),
-  `rounded-2xl` card, `text-xl` title + muted description, pill fields with
-  per-field errors, full-width primary pill submit; below-card switch link.
-  Copy `login.html`/`register.html` exact structure.
+  wide container (`max-w-6xl`) + marketing header; centered hero
+  (announcement pill, 7xl headline with inline brand mark, subcopy, big
+  pill CTAs, plain background — no glow) + app mock window + QuickCard
+  feature grid. See `home.html`.
+- **Auth** (login/register/forgot/reset/verify): OWN shell, never the guest
+  marketing header — Layout renders no header (theme toggle in the top-right
+  corner only), `<main>` is `flex min-h-screen items-center justify-center
+  p-6`, card is `w-full max-w-[420px] rounded-3xl shadow-xl` with the brand
+  centered in its header, `text-2xl` semibold title + muted description,
+  pill fields with per-field errors, full-width primary pill submit;
+  below-card switch link. Copy `login.html`/`register.html` exact structure.
 - **Detail/edit form** (note edit/new): `max-w-xl` column, PageHeader-like
   title block, card containing the form, primary+secondary pill actions row.
 - **Settings/profile**: PageHeader → summary card (avatar, badges) → one
@@ -299,8 +305,9 @@ is considered (AGENTS "UI definition of done" already requires this):
   inset from viewport edges (`p-4`) and fit 360px wide; bottom sheets
   start anchored to the bottom edge.
 - Tables/lists never squeeze: wrap wide content in `overflow-x-auto`.
-- Authed pages get the drawer sheet on mobile (never the rail); guests get
-  the bare brand+theme row (no nav to hide). Keep primary actions reachable
+- Authed pages get the drawer sheet on mobile (never the rail); guest
+  marketing header hides its center links on mobile, auth pages keep only
+  the corner theme toggle. Keep primary actions reachable
   — never the sole path to a feature tucked behind a hover or a tap target
   under 44px.
 

@@ -1,6 +1,7 @@
-<div class="mx-auto mt-4 w-full max-w-sm sm:mt-8">
-<div class="rounded-2xl border border-border bg-card p-5 text-card-foreground sm:p-6">
-<h1 class="text-xl font-bold tracking-tight text-foreground">choose a new password</h1>
+<div class="w-full max-w-[420px]">
+<div class="rounded-3xl border border-border bg-card p-6 text-card-foreground shadow-xl sm:p-8">
+	<div class="mb-6 flex justify-center">{% include "_brand.html" %}</div>
+<h1 class="text-2xl font-semibold tracking-tight text-foreground">choose a new password</h1>
 <p class="mt-1 text-sm leading-relaxed text-muted-foreground">pick something strong — at least 8 characters.</p>
 {% if top != "" %}<div class="mt-4 flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive/10 p-3.5 text-sm font-medium text-destructive" role="alert"><svg class="mt-0.5 h-4 w-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span>{{ top }}</span></div>{% endif %}
 <form method="POST" action="/reset" novalidate class="mt-5 flex flex-col gap-3">
