@@ -200,12 +200,13 @@ form.htmx-request .htmx-indicator {
    hero, fading out by 70%. Plain CSS (background-image) so no inline style
    attribute is needed. */
 .beui-hero-glow {
-	background-image: radial-gradient(700px 320px at 50% 38%, color-mix(in oklch, #F46623 16%, transparent), transparent 70%);
-	/* Feather the side edges: the glow layer can be narrower than the
-	   ellipse at some widths, so fade the sides instead of ending in a
-	   visible vertical line. */
-	-webkit-mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
-	mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+	background-image: radial-gradient(700px 320px at 50% -10%, color-mix(in oklch, var(--accent) 16%, transparent), transparent 70%);
+	/* Fade every edge of the glow LAYER (this class is only on the empty
+	   background div, never on a section with content — masking a section
+	   would fade its children too). Stops are chosen so the mask is fully
+	   transparent at all four edges: no cut lines anywhere. */
+	-webkit-mask-image: radial-gradient(ellipse 60% 55% at 50% 35%, black 30%, transparent 62%);
+	mask-image: radial-gradient(ellipse 60% 55% at 50% 35%, black 30%, transparent 62%);
 }
 
 /* Authed shell: Dulak-style collapsible sidebar (desktop) + content indent.
