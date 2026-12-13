@@ -47,8 +47,17 @@
         typeof y === "number" &&
         document.startViewTransition
       ) {
+        // Exact end radius (farthest corner) so the circle lands exactly
+        // on the viewport edges — no overshoot pop, and the browser
+        // interpolates plain lengths instead of a max() expression.
+        var dx = Math.max(x, window.innerWidth - x);
+        var dy = Math.max(y, window.innerHeight - y);
         document.documentElement.style.setProperty("--beui-vt-x", x + "px");
         document.documentElement.style.setProperty("--beui-vt-y", y + "px");
+        document.documentElement.style.setProperty(
+          "--beui-vt-r",
+          Math.hypot(dx, dy) + "px",
+        );
         document.startViewTransition(apply);
       } else {
         apply();

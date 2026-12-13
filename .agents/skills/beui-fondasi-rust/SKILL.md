@@ -94,8 +94,10 @@ registry); these are the patterns to copy:
   wordmark alone without the mark.
 - **ThemeToggleButton** (`_theme_toggle.html`) — circle toggle; behaviour in
   `theme.js`/`app.js` (circular View Transition reveal from the click point,
-  `startViewTransition` + `--beui-vt-x/y` + `beui-theme-reveal` in
-  `input.css`); instant fallback for reduced motion / no VT / keyboard.
+  `startViewTransition` + `--beui-vt-x/y/r` + `beui-theme-reveal` in
+  `input.css`, 700ms easeOutQuint; sun/moon icons crossfade + rotate via
+  pure CSS stacking, no template change); instant fallback for reduced
+  motion / no VT / keyboard.
   It carries **no** `ml-auto` — alignment comes from its container (guest
   bare row `justify-between`; authed header puts `ml-auto` on the bell).
 - **ToastStack** (`_toast_stack.html`, state in `web/assets/app.js`
