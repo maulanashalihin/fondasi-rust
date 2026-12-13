@@ -49,25 +49,229 @@ form.htmx-request .htmx-indicator {
 #global-loading.htmx-request.htmx-indicator {
 	display: inline-flex;
 }
+/* beUI token layer (adapted from be-ui lib/theme-css.ts THEME_CSS, the
+   consumer subset). Semantic tokens switch via .dark on <html> (set sync by
+   theme.js) — components use bg-background/text-foreground/border-border/
+   bg-primary/destructive/success etc. and never gray-* palette classes or
+   dark: variants for themed surfaces. See .agents/skills/beui-fondasi. */
+:root {
+	--background: oklch(99% 0 0);
+	--foreground: oklch(15% 0 0);
+	--card: oklch(97% 0 0);
+	--muted-foreground: oklch(50% 0 0);
+	--border: oklch(15% 0 0 / 0.06);
+	--border-strong: oklch(15% 0 0 / 0.12);
+	--accent-fg: oklch(15% 0 0);
+	--neon: oklch(80% 0.22 145);
+	--danger: oklch(62% 0.22 25);
+	--success: oklch(70% 0.18 155);
+	--warning: oklch(78% 0.18 75);
+	--card-foreground: var(--foreground);
+	--popover: var(--card);
+	--popover-foreground: var(--foreground);
+	--primary: #171717;
+	--primary-foreground: #fafafa;
+	--secondary: var(--card);
+	--secondary-foreground: var(--foreground);
+	--muted: var(--card);
+	--accent: oklch(72% 0.18 195);
+	--accent-foreground: var(--accent-fg);
+	--destructive: var(--danger);
+	--input: var(--border);
+	--ring: var(--border-strong);
+}
+
+.dark {
+	--background: #151515;
+	--foreground: oklch(96% 0 0);
+	--card: #1c1c1c;
+	--muted-foreground: oklch(62% 0 0);
+	--border: rgb(255 255 255 / 0.05);
+	--border-strong: rgb(255 255 255 / 0.1);
+	--accent: oklch(80% 0.18 195);
+	--accent-fg: #151515;
+	--primary: #f5f5f5;
+	--primary-foreground: #151515;
+}
+
+@theme inline {
+	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+	--color-border: var(--border);
+	--color-border-strong: var(--border-strong);
+	--color-neon: var(--neon);
+	--color-success: var(--success);
+	--color-warning: var(--warning);
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+}
 
 @layer base {
 	/* Tailwind v4 preflight sets buttons to cursor:default.
 	   Restore the pointer affordance (disabled keeps default). */
-	button:not(:disabled) {
+	/* beUI globals rule: links and button-role elements point too. */
+	button:not(:disabled),
+	[role="button"]:not(:disabled),
+	a {
 		cursor: pointer;
 	}
 
 	::selection {
-		background: var(--color-gray-900);
-		color: #fff;
-	}
-	.dark ::selection {
-		background: #fff;
-		color: #000;
+		background: var(--foreground);
+		color: var(--background);
 	}
 
 	/* Optical: keep text rendering crisp for the tight-tracking headings. */
 	h1 {
 		text-rendering: optimizeLegibility;
+	}
+}
+
+/* beUI toast entrance (FlashBanner in layout.templ): short fade + rise,
+   mirroring upstream toast swap timing (180-240ms ease-out). Plain CSS
+   class so it works regardless of Tailwind scan sources. */
+.beui-toast-in {
+	animation: beui-toast-in 180ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@keyframes beui-toast-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+/* Theme toggle circular reveal (vanilla View Transition, same browser
+   mechanism as beUI's React ThemeToggle): theme.js sets --beui-vt-x/y to
+   the click point, then toggles .dark inside startViewTransition. Gated on
+   no-preference; reduced-motion users get the instant toggle. */
+@media (prefers-reduced-motion: no-preference) {
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation: none;
+		mix-blend-mode: normal;
+	}
+	::view-transition-old(root) {
+		z-index: 1;
+	}
+	::view-transition-new(root) {
+		z-index: 2147483646;
+		animation: beui-theme-reveal 500ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+	}
+}
+
+@keyframes beui-theme-reveal {
+	from {
+		clip-path: circle(0px at var(--beui-vt-x, 100%) var(--beui-vt-y, 0px));
+	}
+	to {
+		clip-path: circle(max(150vh, 150vw) at var(--beui-vt-x, 100%) var(--beui-vt-y, 0px));
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.beui-toast-in {
+		animation: none;
+	}
+}
+
+/* Guest hero glow (Dulak Home pattern): soft accent radial wash behind the
+   hero, fading out by 70%. Plain CSS (background-image) so no inline style
+   attribute is needed. */
+.beui-hero-glow {
+	background-image: radial-gradient(700px 320px at 50% -10%, color-mix(in oklch, var(--accent) 16%, transparent), transparent 70%);
+	/* Feather the side edges: the section is container-width, so without a
+	   mask the glow ends in a visible vertical line. */
+	-webkit-mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+	mask-image: linear-gradient(to right, transparent, black 12%, black 88%, transparent);
+}
+
+/* Authed shell: Dulak-style collapsible sidebar (desktop) + content indent.
+   Plain CSS keyed off html.beui-sidebar-collapsed (pre-paint class set by
+   theme.js from localStorage, toggled by app.js) — Tailwind scans only
+   templates, so collapsed-state rules must not live in Go/JS strings.
+   Widths: expanded 264px (Dulak parity), rail 76px. Mobile uses the drawer
+   in layout.templ instead; the class only applies at lg+. */
+.beui-sidebar {
+	width: 264px;
+	transition: width 300ms var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
+.beui-sidebar-link {
+	display: flex;
+	min-height: 44px;
+	align-items: center;
+	gap: 12px;
+	border-radius: 12px;
+	padding: 0 12px;
+	font-size: 14px;
+	line-height: 20px;
+	color: var(--muted-foreground);
+	transition:
+		background-color 150ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+		color 150ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.beui-sidebar-link:hover {
+	background: color-mix(in oklch, var(--foreground) 4%, transparent);
+	color: var(--foreground);
+}
+.beui-sidebar-link[data-active="true"] {
+	background: color-mix(in oklch, var(--foreground) 6%, transparent);
+	color: var(--foreground);
+	font-weight: 600;
+}
+.beui-sidebar-link:focus-visible {
+	outline: 2px solid var(--foreground);
+	outline-offset: 2px;
+}
+
+.beui-sidebar-label {
+	transition: opacity 150ms var(--ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+@media (min-width: 1024px) {
+	.beui-sidebar-content {
+		padding-left: 264px;
+		transition: padding-left 300ms var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+	}
+	html.beui-sidebar-collapsed .beui-sidebar {
+		width: 76px;
+	}
+	html.beui-sidebar-collapsed .beui-sidebar-content {
+		padding-left: 76px;
+	}
+	html.beui-sidebar-collapsed .beui-sidebar-label {
+		display: none;
+	}
+	html.beui-sidebar-collapsed .beui-sidebar-link {
+		justify-content: center;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.beui-sidebar,
+	.beui-sidebar-content {
+		transition: none;
 	}
 }

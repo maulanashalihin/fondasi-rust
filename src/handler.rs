@@ -2,8 +2,9 @@ pub mod admin;
 pub mod auth;
 pub mod bench;
 pub mod errors;
-pub mod todos;
 pub mod notes;
+pub mod profile;
+pub mod todos;
 #[cfg(test)]
 pub mod testsupport;
 
@@ -161,6 +162,7 @@ pub fn router(state: AppState) -> Router {
         .merge(errors::routes())
         .merge(todos::routes().route_layer(middleware::from_fn(require_auth)))
         .merge(notes::routes().route_layer(middleware::from_fn(require_auth)))
+        .merge(profile::routes().route_layer(middleware::from_fn(require_auth)))
         .layer(middleware::from_fn(mw::flash::load_flash))
         .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
         .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
@@ -257,7 +259,7 @@ async fn favicon(State(s): State<AppState>) -> impl IntoResponse {
     }
 }
 
-async fn home(req: Request) -> impl IntoResponse {
+async fn home(axum::extract::State(s): axum::extract::State<AppState>, req: Request) -> impl IntoResponse {
     let ctx = templates::Ctx {
         title: "home",
         desc: "Rust starter: axum, SQLite, askama.",
@@ -265,7 +267,21 @@ async fn home(req: Request) -> impl IntoResponse {
         csrf: mw::csrf::current(&req),
         flash: mw::flash::current(&req),
     };
-    let body = templates::HomeT { user: ctx.user.clone() }.to_string();
+    let (todo_count, note_count) = match mw::session::current(&req) {
+        Some(u) => {
+            let pool = s.pool.clone();
+            let uid = u.id;
+            db::blocking(&pool, move |c| {
+                let todos = db::todos::count(c, uid)?;
+                let notes = db::notes::count(c, uid)?;
+                Ok::<_, rusqlite::Error>((todos, notes))
+            })
+            .await
+            .unwrap_or((0, 0))
+        }
+        None => (0, 0),
+    };
+    let body = templates::HomeT { user: ctx.user.clone(), todo_count, note_count }.to_string();
     Html(templates::page(&ctx, body))
 }
 
@@ -384,7 +400,7 @@ mod tests {
     async fn home_logged_in() {
         let mut t = testsupport::T::login("home@t.id").await;
         let (s, b) = t.get("/").await;
-        assert!(s == StatusCode::OK && b.contains("Logged in as") && b.contains("home@t.id"), "{b}");
+        assert!(s == StatusCode::OK && b.contains("you are signed in as") && b.contains("home@t.id"), "{b}");
     }
 
     #[tokio::test]

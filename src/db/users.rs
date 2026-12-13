@@ -103,6 +103,11 @@ pub fn update_password(conn: &Connection, id: i64, hash: &str) -> rusqlite::Resu
     Ok(())
 }
 
+pub fn update_name(conn: &Connection, id: i64, name: &str) -> rusqlite::Result<()> {
+    super::exec_cached(conn, "UPDATE users SET name=? WHERE id=?", params![name, id])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::db::testutil::test_pool;
@@ -121,6 +126,8 @@ mod tests {
         assert!(super::by_email(&c, "a@b.c").unwrap().unwrap().verified);
         super::update_password(&c, id, "h2").unwrap();
         assert_eq!(super::by_email(&c, "a@b.c").unwrap().unwrap().password_hash, "h2");
+        super::update_name(&c, id, "Ada2").unwrap();
+        assert_eq!(super::by_email(&c, "a@b.c").unwrap().unwrap().name, "Ada2");
         assert!(super::by_email(&c, "nope@t.id").unwrap().is_none());
         assert!(super::by_google_id(&c, "g1").unwrap().is_none());
         assert_eq!(super::count_all(&c).unwrap(), 1);

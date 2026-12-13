@@ -57,6 +57,11 @@ pub fn delete_user(conn: &Connection, user_id: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
+pub fn delete_other(conn: &Connection, user_id: i64, keep_token_hash: &str) -> rusqlite::Result<()> {
+    super::exec_cached(conn, "DELETE FROM sessions WHERE user_id=? AND token_hash<>?", params![user_id, keep_token_hash])?;
+    Ok(())
+}
+
 pub fn is_expired(expires_at: i64) -> bool {
     now_secs() > expires_at
 }
@@ -79,6 +84,12 @@ mod tests {
         super::create(&c, "t2", uid, super::expiry_secs(3600)).unwrap();
         super::delete_user(&c, uid).unwrap();
         assert!(super::user_by_token(&c, "t2").unwrap().is_none());
+        // delete_other keeps the current session, drops the rest
+        super::create(&c, "keep", uid, super::expiry_secs(3600)).unwrap();
+        super::create(&c, "drop", uid, super::expiry_secs(3600)).unwrap();
+        super::delete_other(&c, uid, "keep").unwrap();
+        assert!(super::user_by_token(&c, "keep").unwrap().is_some());
+        assert!(super::user_by_token(&c, "drop").unwrap().is_none());
         // expired + purge
         super::create(&c, "old", uid, super::expiry_secs(-10)).unwrap();
         assert!(super::is_expired(super::user_by_token(&c, "old").unwrap().unwrap().expires_at));

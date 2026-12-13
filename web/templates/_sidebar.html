@@ -1,0 +1,32 @@
+<aside class="beui-sidebar fixed inset-y-0 left-0 z-40 hidden flex-col border-r border-border bg-background lg:flex" aria-label="Sidebar">
+<div class="px-3 pt-4 pb-2">
+<a href="/" class="beui-sidebar-link" aria-label="fondasi home">{% include "_brand_mark.html" %}<span class="beui-sidebar-label truncate text-[15px] font-bold tracking-tight text-foreground">fondasi</span></a>
+</div>
+<p class="beui-sidebar-label px-6 pt-3 pb-2 text-xs font-medium tracking-wider text-muted-foreground uppercase">Menu</p>
+<div class="px-3">{% include "_sidebar_nav.html" %}</div>
+<div class="mt-auto px-3 pb-3">
+<div class="relative" x-data="{ open: false }" @click.outside="open = false" @keydown.escape.window="open = false">
+<button @click="open = !open" class="beui-sidebar-link w-full text-left" aria-haspopup="menu" :aria-expanded="open.toString()" aria-label="Account: {{ u.full }}">
+<span class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground" aria-hidden="true">{{ u.initial }}</span>
+<span class="beui-sidebar-label min-w-0 flex-1">
+<span class="block truncate text-sm font-medium text-foreground">{{ u.full }}</span>
+<span class="block truncate text-xs text-muted-foreground">{{ u.email }}</span>
+</span>
+<svg class="beui-sidebar-label h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" :class="open ? 'rotate-180' : ''"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg>
+</button>
+<div x-show="open" x-transition:enter="transition ease-out duration-150" x-transition:enter-start="opacity-0 translate-y-1 scale-95" x-transition:enter-end="opacity-100 translate-y-0 scale-100" x-transition:leave="transition ease-in duration-100" x-transition:leave-start="opacity-100 translate-y-0 scale-100" x-transition:leave-end="opacity-0 translate-y-1 scale-95" x-cloak class="absolute bottom-full left-0 z-20 mb-2 w-60 origin-bottom-left overflow-hidden rounded-2xl border border-border bg-background p-2 text-foreground shadow-[0_8px_24px_-8px_rgb(0_0_0/0.16)] outline-none" role="menu">
+<div class="px-3 py-1.5">
+<span class="block truncate text-sm font-semibold">{{ u.full }}</span>
+<span class="block truncate text-xs font-normal text-muted-foreground">{{ u.email }}</span>
+</div>
+<hr class="-mx-2 my-1 h-px border-0 bg-border"/>
+<a href="/profile" role="menuitem" class="relative flex w-full select-none items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm text-foreground outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-foreground"><svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>profile</a>
+{% if u.is_admin %}<a href="/admin" role="menuitem" class="relative flex w-full select-none items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm text-foreground outline-none transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-foreground"><svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 8.5 8 11 4.6-2.5 8-6 8-11V5l-8-3Z"></path><path d="m9 12 2 2 4-4"></path></svg>admin</a>
+{% endif %}<hr class="-mx-2 my-1 h-px border-0 bg-border"/>
+<form method="POST" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf }}"/>
+<button role="menuitem" class="relative flex w-full select-none items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm text-destructive outline-none transition-colors hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-foreground"><svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 11 12 16 7"></polyline><line x1="21" x2="9" y1="12" y2="12"></line></svg>log out</button>
+</form>
+</div>
+</div>
+</div>
+</aside>

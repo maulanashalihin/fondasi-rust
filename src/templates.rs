@@ -40,10 +40,34 @@ struct Layout {
     user: Option<DisplayUser>,
     csrf: String,
     flash: Option<FlashMsg>,
+    toast_init: String,
     body: String,
 }
 
+fn js_string(s: &str) -> String {
+    serde_json::to_string(s).unwrap()
+}
+
+/// Alpine pushToast(...) expression seeding the toast stack from a server
+/// flash (Dulak mapping: success -> "Done", error -> "Something went
+/// wrong", other kinds -> message as title). Empty when there is no flash.
+fn flash_toast_call(f: Option<&Flash>) -> String {
+    let Some(f) = f else { return String::new() };
+    let (title, desc): (&str, &str) = match f.kind.as_str() {
+        "success" => ("Done", f.msg.as_str()),
+        "error" => ("Something went wrong", f.msg.as_str()),
+        _ => (f.msg.as_str(), ""),
+    };
+    format!(
+        "pushToast({{kind:{},title:{},description:{}}})",
+        js_string(&f.kind),
+        js_string(title),
+        js_string(desc)
+    )
+}
+
 #[derive(Clone)]
+#[allow(dead_code)] // fields kept for the layout flash match; the toast seed uses toast_init
 pub struct FlashMsg {
     pub kind: String,
     pub msg: String,
@@ -66,6 +90,7 @@ pub fn page(ctx: &Ctx, body: String) -> String {    Layout {
         user: ctx.user.clone(),
         csrf: ctx.csrf.clone(),
         flash: ctx.flash.clone().map(FlashMsg::from),
+        toast_init: flash_toast_call(ctx.flash.as_ref()),
         body,
     }
     .render()
@@ -82,7 +107,7 @@ macro_rules! frag {
     };
 }
 
-frag!(HomeT, "home.html" { user: Option<DisplayUser> });
+frag!(HomeT, "home.html" { user: Option<DisplayUser>, todo_count: i64, note_count: i64 });
 frag!(RegisterT, "register.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool });
 frag!(AdminT, "admin.html" { users: Vec<AdminUser>, total_users: i64, queue_depth: i64 });
 frag!(LoginT, "login.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool });
@@ -157,6 +182,23 @@ pub struct NoteNewT {
     pub csrf: String,
 }
 
+#[derive(Template)]
+#[template(path = "profile.html")]
+pub struct ProfileT {
+    pub csrf: String,
+    pub email: String,
+    pub name: String,
+    pub initial: String,
+    pub role: String,
+    pub verified: bool,
+    pub has_password: bool,
+    pub name_value: String,
+    pub name_err: String,
+    pub current_err: String,
+    pub password_err: String,
+    pub confirm_err: String,
+}
+
 #[derive(Clone, serde::Serialize)]
 pub struct NoteItem {
     pub id: i64,
@@ -219,6 +261,19 @@ mod tests {
         c.flash = None;
         let html = page(&c, "empty".into());
         assert!(html.contains("empty"), "{html}");
-        assert!(html.contains("/login"), "{html}");
+        // guest bare chrome: brand + theme toggle, no topnav links/nav menu
+        assert!(html.contains("theme-toggle"), "{html}");
+        assert!(html.contains("fondasi"), "{html}");
+    }
+
+    #[test]
+    fn flash_toast_call_maps_kinds() {
+        let f = Flash { kind: "success".into(), msg: "yay".into() };
+        assert_eq!(flash_toast_call(Some(&f)), r#"pushToast({kind:"success",title:"Done",description:"yay"})"#);
+        let f = Flash { kind: "error".into(), msg: "bad \"thing\"".into() };
+        assert!(flash_toast_call(Some(&f)).contains("Something went wrong"));
+        let f = Flash { kind: "info".into(), msg: "hi".into() };
+        assert_eq!(flash_toast_call(Some(&f)), r#"pushToast({kind:"info",title:"hi",description:""})"#);
+        assert_eq!(flash_toast_call(None), "");
     }
 }

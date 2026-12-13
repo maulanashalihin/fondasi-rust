@@ -1,0 +1,51 @@
+<section class="mt-2 sm:mt-4">
+<div class="flex flex-wrap items-start justify-between gap-3">
+<div class="min-w-0"><h1 class="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">profile</h1>
+<p class="mt-1 text-sm leading-relaxed text-muted-foreground">manage your name, password, and account info.</p></div>
+</div>
+<div class="mt-6 flex flex-col gap-4">
+<div class="rounded-2xl border border-border bg-card p-5 text-card-foreground sm:p-6">
+<div class="flex flex-wrap items-center gap-4">
+<span class="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-primary text-base font-bold text-primary-foreground" aria-hidden="true">{{ initial }}</span>
+<div class="min-w-0 flex-1">
+<p class="truncate text-base font-semibold text-foreground">{% if name != "" %}{{ name }}{% else %}{{ email }}{% endif %}</p>
+<p class="truncate text-sm text-muted-foreground">{{ email }}</p>
+</div>
+{% if verified %}<span class="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap text-success"><span class="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true"></span>verified</span>
+{% else %}<span class="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap text-muted-foreground"><span class="h-1.5 w-1.5 rounded-full bg-border-strong" aria-hidden="true"></span>unverified</span>{% endif %}
+{% if role == "admin" %}<span class="shrink-0 rounded-full bg-primary px-2.5 py-1 text-xs font-medium whitespace-nowrap text-primary-foreground">admin</span>
+{% else %}<span class="shrink-0 rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground">user</span>{% endif %}
+</div>
+</div>
+<div class="rounded-2xl border border-border bg-card p-5 text-card-foreground sm:p-6">
+<h2 class="text-base font-semibold tracking-tight text-foreground">display name</h2>
+<p class="mt-1 text-sm leading-relaxed text-muted-foreground">shown in the sidebar and menus. leave blank to fall back to your email.</p>
+<form method="POST" action="/profile" novalidate class="mt-4 flex flex-col gap-3">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"/>
+<label class="flex flex-col gap-1.5 text-sm"><span class="font-medium text-foreground">display name</span>
+{% if name_err != "" %}<input aria-invalid="true" aria-describedby="name-err" class="min-h-[44px] w-full rounded-full border border-destructive bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-destructive focus:ring-2 focus:ring-destructive/25" name="name" type="text" placeholder="optional" value="{{ name_value }}" autocomplete="nickname"/><span id="name-err" class="flex items-start gap-1.5 text-sm font-medium text-destructive" role="alert"><svg class="mt-0.5 h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span>{{ name_err }}</span></span>
+{% else %}<input class="min-h-[44px] w-full rounded-full border border-border bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/40" name="name" type="text" placeholder="optional" value="{{ name_value }}" autocomplete="nickname"/>{% endif %}</label>
+<button class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground transition duration-150 ease-out hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50">save profile</button>
+</form>
+</div>
+<div class="rounded-2xl border border-border bg-card p-5 text-card-foreground sm:p-6">
+<h2 class="text-base font-semibold tracking-tight text-foreground">password</h2>
+{% if has_password %}<p class="mt-1 text-sm leading-relaxed text-muted-foreground">change your password. your other sessions will be signed out.</p>
+{% else %}<p class="mt-1 text-sm leading-relaxed text-muted-foreground">you sign in with Google. set a password to also enable password sign-in.</p>{% endif %}
+<form method="POST" action="/profile/password" novalidate class="mt-4 flex flex-col gap-3">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"/>
+<input type="hidden" name="username" autocomplete="username" value="{{ email }}"/>
+{% if has_password %}<label class="flex flex-col gap-1.5 text-sm"><span class="font-medium text-foreground">current password</span>
+{% if current_err != "" %}<input aria-invalid="true" aria-describedby="current-err" class="min-h-[44px] w-full rounded-full border border-destructive bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-destructive focus:ring-2 focus:ring-destructive/25" name="current_password" type="password" placeholder="••••••••" autocomplete="current-password"/><span id="current-err" class="flex items-start gap-1.5 text-sm font-medium text-destructive" role="alert"><svg class="mt-0.5 h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span>{{ current_err }}</span></span>
+{% else %}<input class="min-h-[44px] w-full rounded-full border border-border bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/40" name="current_password" type="password" placeholder="••••••••" autocomplete="current-password"/>{% endif %}</label>
+{% endif %}<label class="flex flex-col gap-1.5 text-sm"><span class="font-medium text-foreground">new password (min 8)</span>
+{% if password_err != "" %}<input aria-invalid="true" aria-describedby="password-err" class="min-h-[44px] w-full rounded-full border border-destructive bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-destructive focus:ring-2 focus:ring-destructive/25" name="password" type="password" placeholder="••••••••" autocomplete="new-password"/><span id="password-err" class="flex items-start gap-1.5 text-sm font-medium text-destructive" role="alert"><svg class="mt-0.5 h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span>{{ password_err }}</span></span>
+{% else %}<input class="min-h-[44px] w-full rounded-full border border-border bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/40" name="password" type="password" placeholder="••••••••" autocomplete="new-password"/>{% endif %}</label>
+<label class="flex flex-col gap-1.5 text-sm"><span class="font-medium text-foreground">confirm new password</span>
+{% if confirm_err != "" %}<input aria-invalid="true" aria-describedby="confirm-err" class="min-h-[44px] w-full rounded-full border border-destructive bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-destructive focus:ring-2 focus:ring-destructive/25" name="password_confirm" type="password" placeholder="••••••••" autocomplete="new-password"/><span id="confirm-err" class="flex items-start gap-1.5 text-sm font-medium text-destructive" role="alert"><svg class="mt-0.5 h-3.5 w-3.5 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path stroke-linecap="round" d="M8 5v3.5"/><circle cx="8" cy="11.25" r="0.9" fill="currentColor" stroke="none"/></svg><span>{{ confirm_err }}</span></span>
+{% else %}<input class="min-h-[44px] w-full rounded-full border border-border bg-background px-4 text-base text-foreground outline-none transition placeholder:text-muted-foreground focus:border-foreground/40 focus:ring-2 focus:ring-ring/40" name="password_confirm" type="password" placeholder="••••••••" autocomplete="new-password"/>{% endif %}</label>
+<button class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-primary px-4 text-sm font-medium text-primary-foreground transition duration-150 ease-out hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50">update password</button>
+</form>
+</div>
+</div>
+</section>
