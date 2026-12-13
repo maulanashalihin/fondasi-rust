@@ -87,7 +87,9 @@ registry); these are the patterns to copy:
   bold wordmark): a stroke-drawn F-on-a-slab glyph on a rounded tile. The
   tile stays fixed dark (#171717) with a light glyph in BOTH modes (never
   invert to a white tile in dark mode — it reads flat), edged by a hairline
-  `border-strong` ring; the slab uses `--accent`. `web/assets/favicon.svg`
+  `border-strong` ring; the slab is fixed Rust orange `#F46623` (not the
+  cyan `--accent` the Go edition uses — this edition's mark is orange).
+  `web/assets/favicon.svg`
   is the same geometry at 64px — keep the two in sync. Never set the
   wordmark alone without the mark.
 - **ThemeToggleButton** (`_theme_toggle.html`) — circle toggle; behaviour in
