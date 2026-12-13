@@ -190,6 +190,11 @@ the agent generates MUST meet this bar:
 - Console MUST be zero-error (`playwright-cli console`). A blocked CDN
   (wrong SRI, CSP) silently kills all JS behavior — this is how a dead
   dropdown shipped.
+- After any CSS/template change, confirm each new utility exists in the
+  BUILT CSS (`grep` `web/static/app.css`) and measure the affected
+  computed spacing/size in the browser. Classes that live only in Rust
+  strings are never scanned/generated — a footer once sat flush against
+  its cards this way (`pb-12` existed only in `templates.rs`).
 - Every control needs visible verified states: default, hover, focus
   (`focus-visible` ring), active/pressed, disabled, and empty. Screenshot
   the states, don't assume.

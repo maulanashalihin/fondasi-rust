@@ -264,7 +264,13 @@ is replaced instantly).
   `input.css`, with `@source not` exclusions for everything else). Classes
   that exist only in Rust strings will not be generated — put JS-state
   styles in plain CSS classes in `input.css` (`.beui-toast-in`,
-  `.beui-sidebar-*` are the patterns). If you add a new text extension
+  `.beui-sidebar-*` are the patterns). This includes layout-critical
+  utilities returned from Rust helpers (`main_class`/`shell_class` in
+  `templates.rs`): if a spacing/size class exists only there, it silently
+  fails to generate (shipped once as a footer flush against the cards).
+  Put such classes in scanned markup (e.g. `mb-16` on the section) or plain
+  CSS, then grep the built `web/static/app.css` for the utility before
+  trusting it. If you add a new text extension
   Tailwind can read, add its `@source not` glob too.
 - **Never regex-strip `dark:` across Askama templates.** Conditional
   classes live inside tag attributes (`class="... {% if x %}dark:a{% else %}b{% endif %}"`,
@@ -324,7 +330,10 @@ screenshot every touched page in light **and** dark (theme toggle) and at
 empty states), compare against the Dulak/be-ui equivalent you copied from,
 and run the core flows JS-disabled (register → verify → login →
 todos/notes/profile → logout). A 200 error-fragment on failed HTMX
-validation is expected, not an error. Audit before finishing: no
+validation is expected, not an error. After any CSS/template change:
+grep the BUILT `web/static/app.css` for every new utility class and
+measure the affected computed spacing/size in the browser — a class
+written in source is not proof it generated. Audit before finishing: no
 `gray-`/`red-`/`green-` classes and no `dark:` variants in
 `web/templates/*.html` except the theme-icon `dark:hidden`/`dark:block`
 split (Google SVG fills and the logo tile hex are the only exceptions,
