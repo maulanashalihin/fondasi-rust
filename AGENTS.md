@@ -30,7 +30,7 @@ migrations/        # rusqlite_migration: 00001_name.sql, one table per file, one
 web/assets/       # ALL hand sources, edited: input.css + app.js (entry, always bundled) + *.ts/*.tsx (each becomes web/static/<stem>.js) + theme.js (sync pre-paint, never bundled) + favicon.svg (hashed by build.rs) + package.json (npm deps, optional) + vendor/ (single-file libs, relative import)
 web/static/       # 100% build outputs, committed: app.css (via `just css`) + app.js + theme.js + favicon.svg (via `just js` + build.rs dev copy) + hashed copies + manifest.json (release-only, gitignored) — never place hand files here
 web/public/       # hand-placed images (og-image, thumbnails — committed sources, served as-is, no build step); reference via `/public/<name>` for 1-day shared cache
-web/templates/    # *.html: layout + pages + _list partials (askama, compiled)
+web/templates/    # *.html: layout + _*.html shell fragments (brand/nav/sidebar/drawer/header/toast) + pages + _list partials (askama, compiled)
 tools/new          # `fondasi-new` app scaffolder (install time only)
 tools/dev          # dev lifecycle manager (background/status/logs/stop/reset/css/js, pure Rust, cross-platform)
 tools/backup       # `just backup`: VACUUM INTO snapshot + gzip + prune + S3 hint (see litestream.example.yml)
@@ -137,6 +137,16 @@ decade-old taste. Rules:
 
 The initial shell layout defines the language. New work must speak it:
 
+- The visual language is beUI's token layer in `web/assets/input.css`
+  (semantic tokens — `bg-background`, `text-foreground`, `border-border`,
+  `bg-card`, `bg-primary`, `text-muted-foreground`, `text-destructive`,
+  `bg-success`…). Use tokens only: never `gray-*`/`red-*`/`green-*` palette
+  classes or `dark:` variants for themed surfaces (tokens flip under
+  `.dark`; sole exception is the `dark:hidden`/`dark:block` theme-icon swap).
+  Read `.agents/skills/beui-fondasi-rust/SKILL.md` before building or editing
+  UI or porting a be-ui component — extend its page patterns/recipes, never
+  invent new spacing/radius/shadow values — and stay server-rendered HTML
+  (Askama + Alpine/HTMX), never a client component framework.
 - If the current default is already consistent with it, keep it. Don't
   redesign for its own sake.
 - Only exception: the user brings a new layout template — then follow
