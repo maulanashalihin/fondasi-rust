@@ -4,6 +4,8 @@ mod config;
 mod cookies;
 mod db;
 mod handler;
+#[cfg(test)]
+mod invariants;
 mod jobs;
 mod mail;
 mod middleware;

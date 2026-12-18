@@ -10,7 +10,7 @@ name = "fondasi-rust"
 path = "src/main.rs"
 
 [dependencies]
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 r2d2 = "0.8"

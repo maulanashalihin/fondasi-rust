@@ -1,0 +1,14 @@
+{
+  "skills": [
+    {
+      "name": "fondasi-app",
+      "version": "1",
+      "files": [
+        "SKILL.md",
+        "references/api.md",
+        "scripts/fondasi.py",
+        "scripts/fondasi.mjs"
+      ]
+    }
+  ]
+}

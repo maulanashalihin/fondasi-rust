@@ -14,9 +14,11 @@ Guidelines for AI coding agents working on this repository.
 
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
+src/serve.rs       # accept loop mirroring axum::serve + idle reap deadline (NOT a lifetime cap: activity extends it; LONG_ROUTE_PREFIXES routes — `/events`, `/api/ai/` — get LONG_ROUTE_GRACE) + graceful drain
+src/invariants.rs  # cfg(test) only: property tests encoding production-regression invariants (safe_next, binary heuristic, Unicode-expansion safety) — deterministic, no new deps; add new invariants HERE when a bug class is fixed
 src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG, LOG_LEVEL, SLOW_QUERY_MS) + Problems()/format_problems() table on boot fail
 src/db.rs          # open + migrate + blocking() (reads) / write() (writes, single-writer thread) helpers (slow-query warn past threshold); Pool type (auto-sized to CPU, DB_POOL_SIZE overrides); REGISTERED list (drift-catch: every migrations/*.sql must be registered)
-src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes (LIKE + FTS5), jobs, purge — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
+src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes (LIKE + FTS5), jobs, purge, tokens (named API tokens), device (RFC 8628 codes) — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
 src/jobs.rs        # async mail queue: enqueue_mail + send_mail (async w/ sync fallback) + run_once/poison-drop + Start poller
 src/auth/          # argon2 hash/verify, session + reset tokens (LOGIN_TTL 24h, REMEMBER_TTL 90d)
 src/cookies.rs     # cookie parsing helpers
@@ -25,11 +27,11 @@ src/validate.rs    # form shape: Errors map, Required/IsEmail/MinLen/MaxLen + Re
 src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in dev
 src/templates.rs   # Ctx + askama template structs (one per page/partial)
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true) + https (force_https 307 redirect + HSTS, only when BASE_URL is https)
-src/handler/       # one file per domain: auth, todos, notes, admin (role-gated), errors (+ testsupport for tests)
+src/handler/       # one file per domain: auth, todos, notes, admin (role-gated), errors, api (REST v1 todos/notes, Bearer), device (device-flow machine endpoints + /device approval page), api_keys (settings page) (+ testsupport for tests)
 migrations/        # rusqlite_migration: 00001_name.sql, one table per file, one M::up entry per file in src/db.rs
 web/assets/       # ALL hand sources, edited: input.css + app.js (entry, always bundled) + *.ts/*.tsx (each becomes web/static/<stem>.js) + theme.js (sync pre-paint, never bundled) + favicon.svg (hashed by build.rs) + package.json (npm deps, optional) + vendor/ (single-file libs, relative import)
 web/static/       # 100% build outputs, committed: app.css (via `just css`) + app.js + theme.js + favicon.svg (via `just js` + build.rs dev copy) + hashed copies + manifest.json (release-only, gitignored) — never place hand files here
-web/public/       # hand-placed images (og-image, thumbnails — committed sources, served as-is, no build step); reference via `/public/<name>` for 1-day shared cache
+web/public/       # hand-placed files, committed sources, served as-is, no build step: images (og-image, thumbnails; 1-day cache via `/public/<name>`) + `skills/` HTTP skill catalog (`index.json` + `fondasi-app/` SKILL.md/references/scripts — agent-operable API client, shipped into scaffolded apps)
 web/templates/    # *.html: layout + _*.html shell fragments (brand/nav/sidebar/drawer/header/toast) + pages + _list partials (askama, compiled)
 tools/new          # `fondasi-new` app scaffolder (install time only)
 tools/dev          # dev lifecycle manager (background/status/logs/stop/reset/css/js, pure Rust, cross-platform)
@@ -63,6 +65,9 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - Forgot always succeeds (anti-enumeration); SHA256 reset token, 1h expiry, single-use; password change = delete all sessions.
 - CSRF active except in dev (`enforce` flag); test prod via app env=prod + expect 400.
 - Rate limit: 20 req/min per IP on auth routes (anti login brute-force). Behind Cloudflare/Caddy set `TRUST_PROXY=true` so the real client IP (`CF-Connecting-IP`) is used — otherwise all users share the proxy's bucket. Never trust proxy headers on direct hits (spoofable).
+- Post-auth redirects go through `handler::auth::safe_next` (same-origin absolute paths only; `//evil`, schemes, backslashes, whitespace/control → `/todos`). `require_auth` bounces to `/login?next=<encoded original URI>` so return flows (e.g. `/device?code=…` approval) survive login. The Google OAuth callback does NOT thread `next` yet (state-cookie work) — it always lands on the default.
+- Personal API tokens (`fondasi_…`, SHA256 hashes in `api_tokens`, suffix-only in lists): manual minting/revoking at `/settings/api-keys`, or device-flow minting (`POST /api/v1/device/start` → user approves at `/device` → one poll collects the raw key; `pending_key` cleared on consume/deny/expiry, codes purged hourly). NEVER ask a user/agent to paste a raw key into chat in docs or flows you build — device login first, manual key creation second. `last_used_at` refreshes at most hourly per token.
+- User-text validation includes `validate::looks_like_binary` (deterministic binary-as-text heuristic: ≥20 control chars >5% or U+FFFD >1%, ESC exempt) inside `todo`/`note` — the HTML forms and API v1 share it. Tune thresholds there, not per-handler.
 
 ## Forms, CSRF, flash (required for every new page)
 
@@ -71,7 +76,7 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - Validation lives in `src/validate.rs` (`Errors` map + `Required`/`IsEmail`/`MinLen`/`MaxLen` + `Register`/`LoginFormat`/`PasswordChange`/`Todo`/`Note`). Handlers validate shape first, then DB. Auth pages use per-field errors (`email_err`/`password_err` + `top`) so input is preserved and errors show inline with `aria-invalid` + `role=alert`. HTMX failures return 200 + `@ErrorFragment`-style fragment (`ErrorFragmentT`), never a bare 4xx (htmx ignores 4xx silently). With `ENABLE_JSON_API` + `Accept: application/json`, mutations return JSON (`422 {"error"}` on validation).
 - Read-once messages: `mw::flash::set_flash(&mut headers, "success"|"error"|"info", msg)` BEFORE redirect; rendered automatically by the flash block in layout. Never pass messages via query params.
 - Never call rusqlite directly on an async worker (it stalls the reactor) — reads go through `db::blocking(&pool, |c| ...)`, WRITES through `db::write(&pool, |c| ...)` (single writer thread; same signature, one-word change). Writes through `blocking` still work (busy_timeout keeps them correct) but contend under load — route every INSERT/UPDATE/DELETE via `write`.
-- Router has two groups (`handler::router()`): `machine` (`/healthz`, `/static`, `/public`, `/.well-known/*` — no HTML, minimal security headers, NO flash/session/CSRF) vs `html` (everything else, full stack). New HTML pages go in `html`; only add to `machine` what renders no HTML and needs no session. `/static` serves `web/static/` (hashed JS/CSS, immutable 1 year); `/public` serves `web/public/` (plain images — bounded 1-day shared cache, browser + Cloudflare HIT).
+- Router has two groups (`handler::router()`): `machine` (`/healthz`, `/static`, `/public`, `/.well-known/*`, `/api/v1/*` — no HTML, minimal security headers, NO flash/session/CSRF) vs `html` (everything else, full stack). New HTML pages go in `html`; only add to `machine` what renders no HTML and needs no session. `/static` serves `web/static/` (hashed JS/CSS, immutable 1 year); `/public` serves `web/public/` (plain images — bounded 1-day shared cache, browser + Cloudflare HIT). API v1 lives in machine: Bearer `fondasi_…` named tokens only (no cookie/CSRF), owner-scoped 404s, JSON+multipart+urlencoded writes through one field-map + the same `validate::*` the HTML forms use; device start/poll are additionally IP-rate-limited (30/min).
 
 ## HTMX vs Alpine (decision rule)
 
@@ -93,6 +98,8 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - Harness is `handler::testsupport::T`: `T::login(email)` = register→verify→login with automatic cookie jar; `get`/`post`/`hx_post` helpers; `T::anon(&state)` for logged-out cases; `q(&state, sql)` for scalar DB assertions.
 - Tests run in dev mode (CSRF not enforced, so `post()` needs no token). Prod CSRF is tested by swapping `state.cfg` to `env="prod"` + a non-`log` email driver, rebuilding the router, and expecting 400 (see `prod_csrf` in `handler/auth.rs`).
 - Test DB = temp file per test (`test_pool` / `AppState::test_with`), NEVER `:memory:` (each pool connection = a different DB). Static dir is also temp (`AppState.static_dir`).
+- Cross-cutting invariants (open-redirect, binary heuristic thresholds, Unicode-expansion safety, next-encoding roundtrip) live in `src/invariants.rs` as dependency-free property tests — when you fix a bug class in production code, encode its invariant there next to the fix.
+- NEVER index/slice a string using offsets taken from a TRANSFORMED copy of it. `to_lowercase()` can EXPAND characters (`İ` → i + combining dot, 2 bytes become 3), shifting every later byte index — applying such an index to the original panics (production slugpost-rust, Dec 2026). For case-insensitive search prefer `to_ascii_lowercase()` (byte-length preserving) or push folded chars into a fresh string as `fts_query` does; transforms used only for whole-string equality/display are fine.
 - `handler::router()` is shared by main and tests — new routes/middleware are automatically covered, no drift possible.
 - `cargo test --workspace` stays green; new features MUST add tests following the `T` pattern (register → act → assert DB + response, see `todos_ops`/`notes_ops`).
 
@@ -215,6 +222,6 @@ the agent generates MUST meet this bar:
 
 ## Deploy
 
-- Follow `prompts/*.md` exactly (systemd or Docker, back up first, no purge cron — hourly in-app purge covers it).
+- Follow `prompts/*.md` exactly (systemd or Docker; pre-deploy DB backup is migration-manifest-GATED in the update prompts — backup only when migrations changed or the change set can lose data, record the manifest only after step-5 checks pass; no purge cron — hourly in-app purge covers it).
 - Migrations are embedded (rusqlite_migration) — no migrations folder on the server.
 - Static dir is copied along (hashed + manifest from build.rs).

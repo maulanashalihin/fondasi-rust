@@ -1,0 +1,37 @@
+<section class="mt-2 sm:mt-4">
+<div class="mx-auto w-full max-w-xl">
+<div class="rounded-2xl border border-border bg-card p-5 text-card-foreground sm:p-6">
+{% if state == "pending" %}
+<h1 class="text-xl font-bold tracking-tight text-foreground sm:text-2xl">approve this device?</h1>
+<p class="mt-2 text-sm leading-relaxed text-muted-foreground">an agent or cli asked to act on your account. approving mints a personal api token for it — you can revoke it any time under <a href="/settings/api-keys" class="font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground">api keys</a>. the key itself is never shown on this page.</p>
+<dl class="mt-4 flex flex-col gap-2 text-sm">
+<div class="flex items-baseline justify-between gap-3"><dt class="text-muted-foreground">client</dt><dd class="min-w-0 truncate font-medium text-foreground">{{ client_name }}</dd></div>
+{% if client_ip != "" %}<div class="flex items-baseline justify-between gap-3"><dt class="text-muted-foreground">requested from</dt><dd class="min-w-0 truncate text-foreground">{{ client_ip }}</dd></div>{% endif %}
+{% if user_agent != "" %}<div class="flex items-baseline justify-between gap-3"><dt class="text-muted-foreground">user agent</dt><dd class="min-w-0 truncate text-foreground">{{ user_agent }}</dd></div>{% endif %}
+{% if requested_ago != "" %}<div class="flex items-baseline justify-between gap-3"><dt class="text-muted-foreground">requested</dt><dd class="text-foreground">{{ requested_ago }}</dd></div>{% endif %}
+<div class="flex items-baseline justify-between gap-3"><dt class="text-muted-foreground">code</dt><dd class="font-mono font-semibold tracking-widest text-foreground">{{ user_code }}</dd></div>
+<div class="flex items-baseline justify-between gap-3"><dt class="text-muted-foreground">expires in</dt><dd class="text-foreground">{{ expires_in_min }} min</dd></div>
+</dl>
+<form method="POST" action="/device/approve" class="mt-5 flex flex-col gap-3 sm:flex-row">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"/>
+<input type="hidden" name="user_code" value="{{ user_code }}"/>
+<button class="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground transition duration-150 ease-out hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50">approve this device</button>
+</form>
+<form method="POST" action="/device/deny" class="mt-3">
+<input type="hidden" name="csrf_token" value="{{ csrf }}"/>
+<input type="hidden" name="user_code" value="{{ user_code }}"/>
+<button class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-border bg-background px-5 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50">deny</button>
+</form>
+{% else if state == "approved" %}
+<h1 class="text-xl font-bold tracking-tight text-foreground sm:text-2xl">approved</h1>
+<p class="mt-2 text-sm leading-relaxed text-muted-foreground">the agent can now collect its token and continue. you can revoke it any time under <a href="/settings/api-keys" class="font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-foreground">api keys</a>.</p>
+{% else if state == "denied" %}
+<h1 class="text-xl font-bold tracking-tight text-foreground sm:text-2xl">denied</h1>
+<p class="mt-2 text-sm leading-relaxed text-muted-foreground">this device login was denied. the agent will stop polling.</p>
+{% else %}
+<h1 class="text-xl font-bold tracking-tight text-foreground sm:text-2xl">code not valid</h1>
+<p class="mt-2 text-sm leading-relaxed text-muted-foreground">this code is unknown, already used, or expired. start the login again from your agent and it will print a fresh code.</p>
+{% endif %}
+</div>
+</div>
+</section>

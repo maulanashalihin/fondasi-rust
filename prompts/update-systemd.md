@@ -2,7 +2,8 @@
 
 Paste this file to your AI agent after pushing new code to GitHub.
 The agent reads connection details from ./deploy.env (gitignored).
-It backs up the DB first, then cross-builds locally + restarts.
+It backs up the DB when the deploy can change the schema or lose data
+(step 2 gate), then cross-builds locally + restarts.
 Expect 1-3 minutes (local cross-compile is fast; upload + restart).
 Local OS: macOS, Linux, or Windows (Windows uses cargo-zigbuild +
 scp — see step 3).
@@ -33,6 +34,16 @@ Key facts (learned the hard way — do not improvise around these):
   cleans them). So the release build must be the LAST local build step
   before upload. If you run any test/clippy after it, rebuild release
   again — and re-verify the manifest exists before uploading.
+- DB backup is GATED (step 2): a snapshot is needed only when the deploy
+  can leave the DB needing a restore — schema changes (embedded
+  migrations run one-way at boot) OR changes that can DELETE/OVERWRITE
+  existing data (purge/retention logic, delete handlers, bulk
+  UPDATE/DELETE, backfills). Plain code/UI deploys roll back via the
+  previous binary (server.prev, step 4). The migrations half of the
+  gate is mechanical (filename+md5 manifest vs the one recorded on the
+  server by the last verified deploy, refreshed only after step 5
+  passes); the data-loss half is judgment over the change set — if you
+  cannot confidently say there is none, BACK UP.
 - Litestream (if set up at deploy — see DEPLOY_LITESTREAM in deploy.env):
   it tails the WAL, so a brief app stop during update is harmless. Never
   stop, disable, or remove it during an update; just verify it is still
@@ -49,18 +60,37 @@ Steps:
    running too. Rollback = the previous
    binary (step 4 keeps one), not git — record the local commit hash
    (`git rev-parse --short HEAD` on your machine) for the report.
-2. BACKUP FIRST:
-   the app sets a 5s busy timeout, so a live backup is safe.
-   (`/etc/APP_NAME.env` is mode 600 and the DB dir is root-owned,
-   so every command here needs sudo — without it `DB` comes out
-   empty and the backup silently never happens.)
+2. BACKUP — ONLY IF migrations/ CHANGED since the last verified deploy
+   OR this deploy's changes can lose data:
    ```
-   DB=$(sudo grep DB_PATH /etc/APP_NAME.env | cut -d= -f2)
-   sudo mkdir -p /var/backups
-   sudo sqlite3 "$DB" ".backup /var/backups/APP_NAME-pre-$(date +%F-%H%M).db"
+   # local (repo root): one "filename md5" line per file, sorted
+   # macOS:
+   (cd migrations && for f in *.sql; do printf '%s %s\n' "$f" "$(md5 -q "$f")"; done) > /tmp/migrations-manifest.txt
+   # Linux: use md5sum "$f" | cut -d' ' -f1 in place of md5 -q "$f".
+   # Windows (PowerShell): build the same lines with
+   # Get-FileHash -Algorithm MD5 per file into $env:TEMP\migrations-manifest.txt.
+   # server: manifest recorded at the end of the last successful deploy
+   ssh <ssh> 'sudo cat /opt/APP_NAME/.migrations.sha'
    ```
-   Keep max 3 pre-update backups; delete the oldest in the same cycle:
-   `ls -1t /var/backups/APP_NAME-pre-* | tail -n +4 | xargs -r rm -f`.
+   - Manifests IDENTICAL → scan the change set being deployed (commits
+     since the last deploy + uncommitted changes) for data-loss paths:
+     DELETE/UPDATE/REPLACE/DROP bulk writes, purge/retention/cleanup
+     logic, delete handlers, backfill/data-fix jobs. None found → skip
+     the backup entirely (state the skip + both results in the report;
+     prune nothing). Any found — or any doubt you cannot resolve by
+     reading the diff → BACKUP FIRST below.
+   - DIFFERENT, or the server file is missing (first deploy under this
+     rule) → BACKUP FIRST (the app sets a 5s busy timeout, so a live
+     backup is safe; `/etc/APP_NAME.env` is mode 600 and the DB dir is
+     root-owned, so every command needs sudo — without it `DB` comes
+     out empty and the backup silently never happens):
+     ```
+     DB=$(sudo grep DB_PATH /etc/APP_NAME.env | cut -d= -f2)
+     sudo mkdir -p /var/backups
+     sudo sqlite3 "$DB" ".backup /var/backups/APP_NAME-pre-$(date +%F-%H%M).db"
+     ```
+     Keep max 3 pre-update backups; delete the oldest in the same cycle:
+     `ls -1t /var/backups/APP_NAME-pre-* | tail -n +4 | xargs -r rm -f`.
 3. Cross-compile LOCALLY (repo root). Pick your OS:
    - macOS / Linux: generate the zig wrappers if missing
      (`sh tools/zigwrap/setup.sh` — they live in gitignored
@@ -139,14 +169,30 @@ Steps:
      `curl http://127.0.0.1/<url>` → 200 but public still 404 =
      stale edge entry → purge those URLs in Cloudflare dashboard →
      Caching → Purge Cache → Custom Purge).
+   - RECORD MIGRATIONS (only after every check above passes — this is
+     what lets the NEXT deploy skip its backup):
+     ```
+     scp /tmp/migrations-manifest.txt <ssh>:/tmp/migrations.sha
+     ssh <ssh> 'sudo cp /tmp/migrations.sha /opt/APP_NAME/.migrations.sha && sudo chown APP_NAME:APP_NAME /opt/APP_NAME/.migrations.sha'
+     ```
+     (Windows: scp the `$env:TEMP` manifest the same way.) If the
+     deploy failed before this point, the old record stays and the
+     backup simply happens again next cycle (safe, just noisy).
 6. If anything fails: `sudo cp /opt/APP_NAME/server.prev
    /opt/APP_NAME/server && sudo systemctl start APP_NAME`
    revives the previous version in seconds. If the DB is suspect,
    stop, restore the newest pre-update backup over the DB path,
-   start, and report what broke (paste the journal). If that backup
+   start, and report what broke (paste the journal). (A DB restore is
+   only possible when step 2 took a backup this cycle — if it was
+   skipped, binary rollback is the only option and the report must say
+   so. Restoring a backup file while litestream is active also needs
+   `litestream reset <db-path>` while both are stopped, or replication
+   stalls ahead of the restored file.) If that backup
    is also bad AND litestream exists, restore from the replica instead
    (`litestream restore` to the DB path while the app is stopped — see
    `litestream restore --help`), then start. Report which restore
    source was used.
 7. Tell me the local commit hash, the matching hashes, health check
-   results, hashed-asset check results, and backup kept.
+   results, hashed-asset check results, and backup kept — or, if step 2
+   skipped it, the manifest comparison AND the data-loss scan that
+   justified skipping ("no migration changes, no data-loss paths").

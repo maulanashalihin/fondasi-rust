@@ -24,6 +24,8 @@
 @source not "../../**/*.txt";
 @source not "../../**/*.yaml";
 @source not "../../**/*.js";
+@source not "../../**/*.mjs";
+@source not "../../**/*.py";
 @source not "../../**/*.json";
 @source not "../../**/*.lock";
 

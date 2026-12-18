@@ -1,7 +1,9 @@
 use rusqlite::{Connection, params};
 
 /// Delete expired/used tokens. Called on every boot + hourly (in-app).
-/// Returns the (sessions, resets, verifications) removed.
+/// Returns the (sessions, resets, verifications) removed. Expired device
+/// codes are swept too (their count is not in the tuple — the boot log
+/// line only reports the auth-token classes).
 pub fn purge(conn: &Connection) -> rusqlite::Result<(u64, u64, u64)> {
     let s = super::exec_cached(conn, 
         "DELETE FROM sessions WHERE expires_at < strftime('%s','now')",
@@ -11,10 +13,16 @@ pub fn purge(conn: &Connection) -> rusqlite::Result<(u64, u64, u64)> {
         "DELETE FROM password_resets WHERE expires_at < strftime('%s','now') OR used_at IS NOT NULL",
         params![],
     )? as u64;
-    let v = super::exec_cached(conn, 
+    let v = super::exec_cached(conn,
         "DELETE FROM email_verifications WHERE expires_at < strftime('%s','now') OR used_at IS NOT NULL",
         params![],
     )? as u64;
+    // Device codes past expiry can never be approved or polled again;
+    // sweeping them also drops any parked pending_key (see 00012).
+    super::exec_cached(conn,
+        "DELETE FROM device_codes WHERE expires_at < strftime('%s','now')",
+        params![],
+    )?;
     Ok((s, r, v))
 }
 

@@ -1,5 +1,8 @@
 pub mod admin;
+pub mod api;
+pub mod api_keys;
 pub mod auth;
+pub mod device;
 pub mod bench;
 pub mod errors;
 pub mod notes;
@@ -70,6 +73,12 @@ fn new_log_sender() -> Arc<dyn mail::Sender> {
     Arc::new(L)
 }
 
+/// Epoch seconds now — shared by device-flow timestamps (auth keeps its
+/// own identical helper for session cookies, matching the Go port).
+pub(crate) fn now_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
 pub fn display_user(req: &Request) -> Option<crate::templates::DisplayUser> {
     mw::session::current(req).map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin()))
 }
@@ -124,8 +133,11 @@ pub fn router(state: AppState) -> Router {
     // typo) gets enforcement.
     let enforce_csrf = state.cfg.env != "dev";
     let rl = mw::ratelimit::RateLimit::new(20).with_trust_proxy(state.cfg.trust_proxy);
+    let device_rl = mw::ratelimit::RateLimit::new(30).with_trust_proxy(state.cfg.trust_proxy);
     let mut machine = Router::new()
         .route("/healthz", get(healthz))
+        .merge(api::v1_routes())
+        .merge(device::machine_routes().route_layer(middleware::from_fn_with_state(device_rl, auth_limit)))
         .route("/events", get(events))
         .route(
             "/public/{*path}",
@@ -163,6 +175,8 @@ pub fn router(state: AppState) -> Router {
         .merge(todos::routes().route_layer(middleware::from_fn(require_auth)))
         .merge(notes::routes().route_layer(middleware::from_fn(require_auth)))
         .merge(profile::routes().route_layer(middleware::from_fn(require_auth)))
+        .merge(api_keys::routes().route_layer(middleware::from_fn(require_auth)))
+        .merge(device::routes().route_layer(middleware::from_fn(require_auth)))
         .layer(middleware::from_fn(mw::flash::load_flash))
         .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
         .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
@@ -223,18 +237,99 @@ async fn serve_file(dir: &str, path: String) -> impl IntoResponse {
     }
 }
 
+/// Percent-decode a query value (`%XX`, `+` = space). Malformed escapes
+/// stay literal; invalid UTF-8 is lossy-replaced (never panics).
+pub(crate) fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(b[i]);
+                        i += 1;
+                    }
+                }
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Percent-encode a string for use as ONE query value (keeps `/` so
+/// paths stay readable in logs; encodes `?&=+%` and everything unsafe).
+pub(crate) fn pct_encode_query_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Decoded value of `key` in a raw query string ("" when absent).
+pub(crate) fn query_param(query: &str, key: &str) -> String {
+    for pair in query.split('&') {
+        let mut kv = pair.splitn(2, '=');
+        if kv.next() == Some(key) {
+            return pct_decode(kv.next().unwrap_or(""));
+        }
+    }
+    String::new()
+}
+
+/// `/login?next=<target>` — the target is re-validated by
+/// `auth::safe_next` after login, so encoding alone is not the guard.
+pub(crate) fn login_url_with_next(target: &str) -> String {
+    format!("/login?next={}", pct_encode_query_value(target))
+}
+
 async fn require_auth(req: Request, next: middleware::Next) -> impl IntoResponse {
     if req.extensions().get::<mw::session::User>().is_some() {
         next.run(req).await
     } else {
-        (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/login")], String::new()).into_response()
+        // Bounce to login with a return URL (e.g. /device?code=XXXX) so
+        // the user lands back here after signing in. The path+query is
+        // percent-encoded into one `next` value; safe_next re-checks it.
+        let uri = req.uri();
+        let target = match uri.query() {
+            Some(q) => format!("{}?{}", uri.path(), q),
+            None => uri.path().to_string(),
+        };
+        let loc = login_url_with_next(&target);
+        (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, loc)], String::new()).into_response()
     }
 }
 
 /// Mirrors Go `middleware.RequireRole("admin")`: anon -> login, non-admin -> 403.
 async fn require_role(req: Request, next: middleware::Next) -> impl IntoResponse {
     match req.extensions().get::<mw::session::User>() {
-        None => (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, "/login")], String::new()).into_response(),
+        None => {
+            let uri = req.uri();
+            let target = match uri.query() {
+                Some(q) => format!("{}?{}", uri.path(), q),
+                None => uri.path().to_string(),
+            };
+            let loc = login_url_with_next(&target);
+            (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, loc)], String::new()).into_response()
+        }
         Some(u) if !u.is_admin() => (StatusCode::FORBIDDEN, "forbidden").into_response(),
         _ => next.run(req).await.into_response(),
     }

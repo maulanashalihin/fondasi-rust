@@ -5,12 +5,14 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Instant;
 
+pub mod device;
 pub mod jobs;
 pub mod models;
 pub mod notes;
 pub mod purge;
 pub mod resets;
 pub mod sessions;
+pub mod tokens;
 pub mod todos;
 pub mod users;
 pub mod verifications;
@@ -158,6 +160,8 @@ pub const REGISTERED: &[&str] = &[
     "00008_jobs.sql",
     "00009_role.sql",
     "00010_google_id.sql",
+    "00011_api_tokens.sql",
+    "00012_device_codes.sql",
 ];
 
 static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
@@ -174,6 +178,8 @@ static MIGRATIONS: LazyLock<Migrations<'static>> = LazyLock::new(|| {
         M::up(include_str!("../migrations/00008_jobs.sql")),
         M::up(include_str!("../migrations/00009_role.sql")),
         M::up(include_str!("../migrations/00010_google_id.sql")),
+        M::up(include_str!("../migrations/00011_api_tokens.sql")),
+        M::up(include_str!("../migrations/00012_device_codes.sql")),
     ])
 });
 

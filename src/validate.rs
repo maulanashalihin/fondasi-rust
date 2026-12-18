@@ -105,6 +105,8 @@ pub fn todo(title: &str) -> Errors {
         add(&mut e, "title", "title required");
     } else if !max_len(title, 200) {
         add(&mut e, "title", "title too long (max 200)");
+    } else if looks_like_binary(title) {
+        add(&mut e, "title", "title appears to be binary data, not text");
     }
     e
 }
@@ -116,11 +118,36 @@ pub fn note(title: &str, body: &str) -> Errors {
         add(&mut e, "title", "title required");
     } else if !max_len(title, 200) {
         add(&mut e, "title", "title too long (max 200)");
+    } else if looks_like_binary(title) {
+        add(&mut e, "title", "title appears to be binary data, not text");
     }
     if !max_len(body, 5000) {
         add(&mut e, "body", "body too long (max 5000)");
+    } else if looks_like_binary(body) {
+        add(&mut e, "body", "body appears to be binary data, not text");
     }
     e
+}
+
+/// Deterministic binary-payload check (no AI): user text whose "body" is
+/// a file's raw bytes (images-as-text abuse: a PNG submitted as a note)
+/// carries a heavy load of control characters and/or U+FFFD replacement
+/// chars from lossy decoding. Legitimate text — markdown, emoji,
+/// ANSI-colored logs — has essentially none: ESC is exempt (color
+/// codes), and both signals need >= 20 hits plus a 1% (replacement) /
+/// 5% (control) share of the whole body. Ported from slugpost-rust,
+/// where this flagged real production abuse (Dec 2026).
+pub fn looks_like_binary(content: &str) -> bool {
+    let (mut ctrl, mut repl, mut n) = (0usize, 0usize, 0usize);
+    for c in content.chars() {
+        n += 1;
+        if c == '\u{fffd}' {
+            repl += 1;
+        } else if (c < '\u{20}' && !matches!(c, '\n' | '\r' | '\t' | '\u{1b}')) || c == '\u{7f}' {
+            ctrl += 1;
+        }
+    }
+    (repl >= 20 && repl * 100 > n) || (ctrl >= 20 && ctrl * 20 > n)
 }
 
 #[cfg(test)]
@@ -181,6 +208,21 @@ mod tests {
         assert!(get(&e, "password").contains("too long"));
         // note title too long (body covered elsewhere)
         assert!(get(&note(&"y".repeat(201), "b"), "title").contains("too long"));
+    }
+
+    #[test]
+    fn binary_payloads_flagged() {
+        // Lossy-decoded bytes: dense U+FFFD + control chars.
+        let latin1: String = (0..300).map(|i| if i % 3 == 0 { '\u{fffd}' } else { (i % 31) as u8 as char }).collect();
+        assert!(looks_like_binary(&latin1));
+        assert!(get(&note("ok", &latin1), "body").contains("binary"));
+        let ctrl_title = "\u{1}".repeat(100);
+        assert!(get(&todo(&ctrl_title), "title").contains("binary"), "{:?}", todo(&ctrl_title));
+        // Legit text, emoji, and ANSI-colored logs pass (ESC exempt).
+        assert!(!looks_like_binary("# Roadmap\n\n- ship it 🎉\n```sh\ncargo test\n```"));
+        assert!(!looks_like_binary("\u{1b}[31merror\u{1b}[0m: something failed"));
+        assert!(!looks_like_binary(""));
+        assert!(!looks_like_binary("short"));
     }
 
     #[test]

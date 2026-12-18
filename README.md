@@ -241,6 +241,7 @@ Everything below works out of the box and is covered by tests:
 
 - Auth: register / login (remember-me 90d) / logout / forgot / reset (SHA256-hashed token in DB, 1h expiry, single-use) + email verification (toggleable via `REQUIRE_EMAIL_VERIFICATION`) + Google OAuth register-or-login (`GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, button hidden when unset; OAuth users are auto-verified (unverified Google emails are rejected) and can set a password later via forgot-password) + per-field validation errors preserved across renders
 - Example CRUD: per-user todos (HTMX partial + pagination, 10 per page) and searchable notes (FTS5 prefix + `LIKE` fallback, edit page) + opt-in JSON API (`ENABLE_JSON_API` + `Accept: application/json`)
+- Agent-ready API: REST API v1 for the same todos/notes (`Bearer fondasi_…` named tokens, JSON + multipart + urlencoded writes, owner-scoped 404s) with one-click **device login** (RFC 8628 — approve in the browser, no key ever passes through chat) and a token settings page (`/settings/api-keys`). The HTTP skill catalog at `/public/skills/` (`fondasi-app`: SKILL.md + identical python/node client twins) teaches any agent the flow from a single copied URL
 - Session: DB + HttpOnly SameSite cookie; read-once flash messages; roles + `/admin` overview
 - Async mail queue (1s poller, poison-drop) + `just backup` snapshots (`VACUUM INTO` + gzip + prune, S3 hint, `litestream.example.yml` for replication)
 - Double-submit-cookie CSRF on all forms (active when `APP_ENV=prod`) + `x-csrf-token` header support
@@ -402,15 +403,15 @@ Prod refuses to boot with `EMAIL_DRIVER=log` or a localhost `BASE_URL`.
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
 src/config.rs      # validated env config
-src/db.rs          # open + r2d2 pool (10) + migrate
+src/db.rs          # open + auto-sized read pool + single-writer thread + migrate; src/serve.rs idle-reap accept loop
 src/db/<domain>.rs # ONE typed fn per query, raw SQL (dulak pattern, NOT codegen)
 src/auth|mail|cookies|assets|templates
 src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
-src/handler/       # one file per domain: auth, todos, notes, errors (+ testsupport for tests)
-migrations/        # rusqlite_migration, embedded in the binary (00001–00010)
+src/handler/       # one file per domain: auth, todos, notes, errors, api (REST v1), device (RFC 8628), api_keys (+ testsupport for tests)
+migrations/        # rusqlite_migration, embedded in the binary (00001–00012)
 web/assets/        # input.css + app.js + theme.js + favicon.svg + package.json (sources, edited; app.js always bundled, *.ts/*.tsx each become a bundle, npm opt-in via `just js`)
 web/static/         # build outputs, committed (app.css via `just css`, app.js + theme.js + favicon.svg via `just js`/build.rs) + hashed copies + manifest.json (release-only, gitignored) — never place hand files here
-web/public/         # hand-placed images (og-image, thumbnails — committed, served as-is, no build step); reference via `/public/<name>`
+web/public/         # hand-placed files (images via `/public/<name>`; `skills/` HTTP agent skill catalog — committed, served as-is, no build step)
 web/templates/      # askama *.html: layout + pages + partials (todos_list, notes_list)
 build.rs           # dev: plain names; release: hashed copies + manifest.json
 justfile           # thin wrapper over tools/dev (pure Rust, cross-platform)
@@ -488,7 +489,9 @@ manual SSH or `systemctl` from you, ever.
 The hard-won lessons live in the prompts, not in your head: stop
 before overwriting (a running binary can't be replaced), verify the
 hash before stopping anything, keep `server.prev` for instant
-rollback, sync hashed assets as a set, back up first. Prompts are
+rollback, sync hashed assets as a set, and back up the DB exactly when
+the deploy can change the schema or lose data (migration-manifest
+gated — plain code deploys roll back by binary alone). Prompts are
 versioned with the code, so instructions never go stale when the app
 changes. If you can point at a file, you can deploy.
 

@@ -74,17 +74,59 @@ fn logged_in(ctx: &Ctx) -> bool {
     ctx.user.is_some()
 }
 
+/// Post-auth redirect target. Only same-origin absolute paths (never
+/// `//evil`, schemes, backslashes, whitespace/control chars) — anything else
+/// falls back to the default landing page. Ported from slugpost-rust
+/// (open-redirect regression, Dec 2026); property-tested in
+/// `crate::invariants`. Note: the Google OAuth callback does not thread
+/// `next` yet and always lands on the default — a deliberate omission
+/// (state-cookie threading), not a safe_next bypass.
+pub(crate) fn safe_next(raw: &str) -> &str {
+    let t = raw.trim();
+    if t.starts_with('/')
+        && !t.starts_with("//")
+        && !t.contains('\\')
+        && !t.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        t
+    } else {
+        "/todos"
+    }
+}
+
+/// Hidden-form value for `next`: the safe target, or "" for the default
+/// (keeps plain login/register forms byte-identical to before).
+fn next_field(raw: &str) -> String {
+    let safe = safe_next(raw);
+    if safe == "/todos" { String::new() } else { safe.to_string() }
+}
+
+/// `/login` (plus `?next=` when a non-default safe target exists).
+fn login_redirect(next_raw: &str) -> String {
+    let safe = safe_next(next_raw);
+    if safe == "/todos" {
+        "/login".to_string()
+    } else {
+        super::login_url_with_next(safe)
+    }
+}
+
+fn next_of(req: &Request) -> String {
+    super::query_param(req.uri().query().unwrap_or(""), "next")
+}
+
 // --- register ---
 async fn register_page(State(s): State<AppState>, req: Request) -> axum::response::Response {
     let ctx = Ctx::from_request(&req);
+    let next = next_of(&req);
     if logged_in(&ctx) {
         let h = HeaderMap::new();
-        return redirect("/todos", h).into_response();
+        return redirect(safe_next(&next), h).into_response();
     }
     page("register", "", &ctx, templates::s(templates::RegisterT {
         csrf: ctx.csrf.clone(), email: String::new(),
         email_err: String::new(), password_err: String::new(), top: String::new(),
-        google_enabled: s.cfg.google_enabled(),
+        google_enabled: s.cfg.google_enabled(), next: next_field(&next),
     }))
 }
 
@@ -96,6 +138,8 @@ struct RegisterForm {
     name: String,
     #[serde(default)]
     password: String,
+    #[serde(default)]
+    next: String,
 }
 
 async fn register_post(
@@ -111,7 +155,7 @@ async fn register_post(
             email_err: crate::validate::get(&errs, "email").to_string(),
             password_err: crate::validate::get(&errs, "password").to_string(),
             top: String::new(),
-            google_enabled: s.cfg.google_enabled(),
+            google_enabled: s.cfg.google_enabled(), next: next_field(&f.next),
         });
         return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "register", ""), b)));
     }
@@ -133,7 +177,8 @@ async fn register_post(
             // No session is created, no mail is sent.
             let mut headers = HeaderMap::new();
             mw::flash::set_flash(&mut headers, "info", "Account created — check your email to verify it.");
-            return redirect("/login", headers);
+            let loc = login_redirect(&f.next);
+            return redirect(&loc, headers);
         }
     };
     if !s.cfg.require_email_verification {
@@ -146,7 +191,7 @@ async fn register_post(
         }
         set_session(&mut headers, &raw, exp, &s.cfg, &ctx.headers);
         mw::flash::set_flash(&mut headers, "success", "Welcome, you are registered!");
-        return redirect("/todos", headers);
+        return redirect(safe_next(&f.next), headers);
     }
     let (raw, hash_tok) = auth::token::new_token();
     let pool2 = s.pool.clone();
@@ -158,7 +203,8 @@ async fn register_post(
     let html = format!("<p>Click the link below to verify your email (valid for 24 hours):</p><p><a href=\"{link}\">{link}</a></p>");
     crate::jobs::send_mail(&s.pool, &s.mail, &f.email, "Verify your fondasi account", &html, &link).await;
     mw::flash::set_flash(&mut headers, "info", "Account created — check your email to verify it.");
-    redirect("/login", headers)
+    let loc = login_redirect(&f.next);
+    redirect(&loc, headers)
 }
 
 fn ctx_of(ctx: &Ctx, title: &'static str, desc: &'static str) -> templates::Ctx {
@@ -174,14 +220,15 @@ fn ctx_of(ctx: &Ctx, title: &'static str, desc: &'static str) -> templates::Ctx 
 // --- login ---
 async fn login_page(State(s): State<AppState>, req: Request) -> axum::response::Response {
     let ctx = Ctx::from_request(&req);
+    let next = next_of(&req);
     if logged_in(&ctx) {
         let h = HeaderMap::new();
-        return redirect("/todos", h).into_response();
+        return redirect(safe_next(&next), h).into_response();
     }
     page("login", "", &ctx, templates::s(templates::LoginT {
         csrf: ctx.csrf.clone(), email: String::new(),
         email_err: String::new(), password_err: String::new(), top: String::new(),
-        google_enabled: s.cfg.google_enabled(),
+        google_enabled: s.cfg.google_enabled(), next: next_field(&next),
     }))
 }
 
@@ -193,6 +240,8 @@ struct LoginForm {
     password: String,
     #[serde(default)]
     remember: String,
+    #[serde(default)]
+    next: String,
 }
 
 async fn login_post(
@@ -209,7 +258,7 @@ async fn login_post(
             email_err: crate::validate::get(&shape, "email").to_string(),
             password_err: crate::validate::get(&shape, "password").to_string(),
             top: String::new(),
-            google_enabled: s.cfg.google_enabled(),
+            google_enabled: s.cfg.google_enabled(), next: next_field(&f.next),
         });
         return (StatusCode::OK, headers, Html(templates::page(&ctx_of(&ctx, "login", ""), b)));
     }
@@ -217,7 +266,7 @@ async fn login_post(
         let b = templates::s(templates::LoginT {
             csrf: ctx.csrf.clone(), email: f.email.clone(),
             email_err: String::new(), password_err: String::new(), top: msg.into(),
-            google_enabled: s.cfg.google_enabled(),
+            google_enabled: s.cfg.google_enabled(), next: next_field(&f.next),
         });
         (StatusCode::OK, HeaderMap::new(), Html(templates::page(&ctx_of(c, "login", ""), b)))
     };
@@ -244,7 +293,7 @@ async fn login_post(
         return (StatusCode::INTERNAL_SERVER_ERROR, headers, Html("login failed".to_string()));
     }
     set_session(&mut headers, &raw, exp, &s.cfg, &ctx.headers);
-    redirect("/todos", headers)
+    redirect(safe_next(&f.next), headers)
 }
 
 async fn logout(State(s): State<AppState>, req: Request) -> Resp {
@@ -948,6 +997,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn login_next_redirect_is_safe() {
+        let (app, state, _tmp) = test_app(true);
+        let mut jar = Jar(HashMap::new());
+        // Register + verify (same steps as register_verify_login).
+        let (s, _, _) = req(&app, "POST", "/register", &mut jar, Some("email=next@t.id&password=password123")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (raw, hash) = crate::auth::token::new_token();
+        let pool = state.pool.clone();
+        db::blocking(&pool, move |c| {
+            let uid: i64 = c.query_row("SELECT id FROM users WHERE email='next@t.id'", [], |r| r.get(0))?;
+            crate::db::resets::create_verification(c, &hash, uid)?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .await
+        .unwrap();
+        let (s, _, _) = req(&app, "GET", &format!("/verify?token={raw}"), &mut jar, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        // Safe next is honored after login.
+        let (s, h, _) = req(&app, "POST", "/login", &mut jar, Some("email=next@t.id&password=password123&next=/notes")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/notes");
+        // Already logged in: /login?next=… bounces to the safe target.
+        let (s, h, _) = req(&app, "GET", "/login?next=%2Fdevice%3Fcode%3DABCD-EFGH", &mut jar, None).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/device?code=ABCD-EFGH");
+        // Evil next falls back to the default, never off-origin.
+        let (s, _, _) = req(&app, "POST", "/logout", &mut jar, Some("")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        let (s, h, _) = req(&app, "POST", "/login", &mut jar, Some("email=next@t.id&password=password123&next=https://evil.com")).await;
+        assert_eq!(s, StatusCode::SEE_OTHER);
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/todos");
+        // Wrong password with next: error page keeps the hidden field.
+        let (s, _, b) = req(&app, "POST", "/login", &mut jar, Some("email=next@t.id&password=wrong-password&next=/notes")).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(b.contains("wrong email or password") && b.contains("name=\"next\" value=\"/notes\""), "{b}");
+    }
+
+    #[tokio::test]
     async fn pages_redirect_when_logged_in() {
         let (app, state, _tmp) = test_app(true);
         let mut jar = Jar(HashMap::new());
@@ -1027,9 +1114,10 @@ mod tests {
         assert_eq!(h.get(header::LOCATION).unwrap(), "/");
         assert!(!jar.0.contains_key("fondasi_session"));
         // session is gone server-side: protected pages bounce to login
+        // (with a ?next= return URL — safe_next re-validates it post-login)
         let (s, h, _) = req(&app, "GET", "/todos", &mut jar, None).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        assert_eq!(h.get(header::LOCATION).unwrap(), "/login");
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/login?next=/todos");
     }
 
     #[tokio::test]

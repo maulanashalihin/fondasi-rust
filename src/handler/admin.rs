@@ -73,7 +73,7 @@ mod tests {
         let t = testsupport::T::new(true);
         let (s, h, _) = testsupport::T::anon(&t.state).get_full("/admin").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        assert_eq!(h.get(header::LOCATION).unwrap(), "/login");
+        assert_eq!(h.get(header::LOCATION).unwrap(), "/login?next=/admin");
     }
 
     #[tokio::test]

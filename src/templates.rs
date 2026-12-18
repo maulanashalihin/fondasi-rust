@@ -121,9 +121,9 @@ macro_rules! frag {
 }
 
 frag!(HomeT, "home.html" { user: Option<DisplayUser>, todo_count: i64, note_count: i64 });
-frag!(RegisterT, "register.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool });
+frag!(RegisterT, "register.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool, next: String });
 frag!(AdminT, "admin.html" { users: Vec<AdminUser>, total_users: i64, queue_depth: i64 });
-frag!(LoginT, "login.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool });
+frag!(LoginT, "login.html" { csrf: String, email: String, email_err: String, password_err: String, top: String, google_enabled: bool, next: String });
 frag!(ForgotT, "forgot.html" { sent: bool, csrf: String, email: String, email_err: String });
 frag!(ResetT, "reset.html" { csrf: String, token: String, password_err: String, top: String });
 frag!(VerifyT, "verify.html" { err: String, csrf: String });
@@ -217,6 +217,37 @@ pub struct NoteItem {
     pub id: i64,
     pub title: String,
     pub body: String,
+}
+
+#[derive(Template)]
+#[template(path = "device.html")]
+pub struct DeviceT {
+    pub state: String,
+    pub user_code: String,
+    pub client_name: String,
+    pub client_ip: String,
+    pub user_agent: String,
+    pub requested_ago: String,
+    pub expires_in_min: i64,
+    pub csrf: String,
+}
+
+#[derive(Template)]
+#[template(path = "api_keys.html")]
+pub struct ApiKeysT {
+    pub csrf: String,
+    pub tokens: Vec<TokenItem>,
+    pub new_key: String,
+    pub error: String,
+}
+
+#[derive(Clone)]
+pub struct TokenItem {
+    pub id: i64,
+    pub name: String,
+    pub suffix: String,
+    pub created_at: String,
+    pub last_used_text: String,
 }
 
 #[derive(Clone)]

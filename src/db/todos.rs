@@ -25,6 +25,21 @@ pub fn create(conn: &Connection, user_id: i64, title: &str) -> rusqlite::Result<
     Ok(conn.last_insert_rowid())
 }
 
+pub fn get(conn: &Connection, id: i64, user_id: i64) -> rusqlite::Result<Option<TodoRow>> {
+    use rusqlite::OptionalExtension;
+    conn.query_row("SELECT id, title, done FROM todos WHERE id=? AND user_id=?", params![id, user_id], map_row).optional()
+}
+
+pub fn update_title(conn: &Connection, id: i64, user_id: i64, title: &str) -> rusqlite::Result<bool> {
+    let n = super::exec_cached(conn, "UPDATE todos SET title=? WHERE id=? AND user_id=?", params![title, id, user_id])?;
+    Ok(n > 0)
+}
+
+pub fn set_done(conn: &Connection, id: i64, user_id: i64, done: bool) -> rusqlite::Result<bool> {
+    let n = super::exec_cached(conn, "UPDATE todos SET done=? WHERE id=? AND user_id=?", params![done as i64, id, user_id])?;
+    Ok(n > 0)
+}
+
 pub fn toggle(conn: &Connection, id: i64, user_id: i64) -> rusqlite::Result<()> {
     super::exec_cached(conn, "UPDATE todos SET done = 1-done WHERE id=? AND user_id=?", params![id, user_id])?;
     Ok(())
@@ -48,6 +63,14 @@ mod tests {
         assert_eq!(super::list_page(&c, uid, 10, 0).unwrap().len(), 1);
         super::toggle(&c, id, uid).unwrap();
         assert!(super::list_page(&c, uid, 10, 0).unwrap()[0].done);
+        // API backing fns: get / rename / set_done are owner-scoped.
+        assert!(super::get(&c, id, uid).unwrap().is_some());
+        assert!(super::get(&c, id, 9999).unwrap().is_none());
+        assert!(super::update_title(&c, id, uid, "renamed").unwrap());
+        assert!(!super::update_title(&c, id, 9999, "nope").unwrap());
+        assert!(super::set_done(&c, id, uid, false).unwrap());
+        assert!(!super::get(&c, id, uid).unwrap().unwrap().done);
+        assert!(!super::set_done(&c, id, 9999, true).unwrap());
         super::delete(&c, id, uid).unwrap();
         assert_eq!(super::count(&c, uid).unwrap(), 0);
         assert!(super::list_page(&c, 9999, 10, 0).unwrap().is_empty());
