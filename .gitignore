@@ -13,3 +13,7 @@ node_modules/
 web/static/*.*.*
 web/static/manifest.json
 .playwright-cli/
+
+# python skill-script bytecode (py_compile checks)
+__pycache__/
+*.py[cod]
