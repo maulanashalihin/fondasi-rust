@@ -1,11 +1,11 @@
 ---
 name: beui-fondasi-rust
-description: Build or edit any UI in this fondasi-rust (Rust + Axum + Askama + HTMX + Alpine + Tailwind v4) starter with its beUI design system (token layer in web/assets/input.css, shell fragments in web/templates/_*.html, page bodies rendered via templates::s + page()). Use for pages, auth forms, layouts, cards, tables, menus, badges, toasts, theme toggle, profile, and porting new be-ui (beui.dev) components to server-rendered HTML, so generated apps keep one consistent beUI visual language instead of inventing a parallel style. This template stays HTML — never introduce React/Vue/Svelte or a client component runtime.
+description: Build or edit any UI in this fondasi-rust (Rust + ntex + Askama + HTMX + Alpine + Tailwind v4) starter with its beUI design system (token layer in web/assets/input.css, shell fragments in web/templates/_*.html, page bodies rendered via templates::s + page()). Use for pages, auth forms, layouts, cards, tables, menus, badges, toasts, theme toggle, profile, and porting new be-ui (beui.dev) components to server-rendered HTML, so generated apps keep one consistent beUI visual language instead of inventing a parallel style. This template stays HTML — never introduce React/Vue/Svelte or a client component runtime.
 ---
 
 # beUI for fondasi-rust (Askama)
 
-This starter renders server-side HTML (Axum + Askama templates + HTMX
+This starter renders server-side HTML (ntex + Askama templates + HTMX
 partials + Alpine sprinkles + Tailwind v4). beUI is adopted as a **token
 layer + class maps**, not as components: no React, no `motion/react`, no
 client build beyond the existing esbuild asset bundle. Every UI must look
