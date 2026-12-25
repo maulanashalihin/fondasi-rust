@@ -1,4 +1,4 @@
-use axum::{extract::{Request, State}, middleware::Next, response::Response};
+use rusqlite::Connection;
 
 use crate::{auth::token, cookies, db};
 
@@ -14,72 +14,76 @@ pub struct User {
 impl User {
     /// Display name: the user's name, or the email when unnamed.
     pub fn display(&self) -> String {
-        if self.name.is_empty() { self.email.clone() } else { self.name.clone() }
+        if self.name.is_empty() {
+            self.email.clone()
+        } else {
+            self.name.clone()
+        }
     }
 
-    /// Mirrors Go `User.IsAdmin()`: only `role == "admin"` passes RequireRole.
+    /// Mirrors fondasi `User.IsAdmin()`: only `role == "admin"` passes RequireRole.
     pub fn is_admin(&self) -> bool {
         self.role == "admin"
     }
 }
 
-/// Mirrors fondasi middleware.LoadUser: cookie -> user in extensions.
-/// Expired sessions are deleted and treated as logged out.
-pub async fn load_user(State(pool): State<db::Pool>, mut req: Request, next: Next) -> Response {
-    if let Some(raw) = cookies::get(req.headers(), token::SESSION_COOKIE) {
-        let hash = token::hash_token(&raw);
-        let pool2 = pool.clone();
-        if let Ok(row) = db::blocking(&pool2, {
-            let h = hash.clone();
-            move |c| db::sessions::user_by_token(c, &h)
-        })
-        .await
-        {
-            match row {
-                Some(u) if db::sessions::is_expired(u.expires_at) => {
-                    let pool3 = pool.clone();
-                    let h = hash.clone();
-                    let _ = db::write(&pool3, move |c| db::sessions::delete(c, &h)).await;
-                }
-                Some(u) => {
-                    req.extensions_mut().insert(User { id: u.id, email: u.email, name: u.name, role: u.role });
-                }
-                None => {}
-            }
-        }
-    }
-    next.run(req).await
+/// Outcome of a session lookup: the user when logged in, plus the token
+/// hash to delete when the session exists but is expired (the session
+/// filter performs that delete through the writer queue).
+pub struct Load {
+    pub user: Option<User>,
+    pub expired_hash: Option<String>,
 }
 
-pub fn current(req: &Request) -> Option<User> {
-    req.extensions().get::<User>().cloned()
+/// Mirrors fondasi middleware.LoadUser: cookie -> user. Expired sessions
+/// are reported for deletion and treated as logged out; DB errors are anon.
+pub fn load(read: &Connection, headers: &ntex::http::HeaderMap) -> Load {
+    let Some(raw) = cookies::get(headers, token::SESSION_COOKIE) else {
+        return Load {
+            user: None,
+            expired_hash: None,
+        };
+    };
+    let hash = token::hash_token(&raw);
+    match db::query(read, |c| db::sessions::user_by_token(c, &hash)) {
+        Ok(Some(u)) if db::sessions::is_expired(u.expires_at) => Load {
+            user: None,
+            expired_hash: Some(hash),
+        },
+        Ok(Some(u)) => Load {
+            user: Some(User {
+                id: u.id,
+                email: u.email,
+                name: u.name,
+                role: u.role,
+            }),
+            expired_hash: None,
+        },
+        _ => Load {
+            user: None,
+            expired_hash: None,
+        },
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::testutil::test_pool;
-    use axum::{Router, routing::get};
-    use tower::ServiceExt;
+    use ntex::http::HeaderMap;
 
-    fn app(pool: db::Pool) -> Router {
-        Router::new()
-            .route("/", get(|req: Request| async move {
-                match current(&req) {
-                    Some(u) => u.email,
-                    None => "anon".to_string(),
-                }
-            }))
-            .layer(axum::middleware::from_fn_with_state(pool.clone(), load_user))
-            .with_state(pool)
+    fn headers_with_cookie(v: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(ntex::http::header::COOKIE, v.parse().unwrap());
+        h
     }
 
-    #[tokio::test]
-    async fn anon_without_cookie() {
-        let (pool, _) = test_pool();
-        let b = app(pool).oneshot(Request::builder().uri("/").body(axum::body::Body::empty()).unwrap()).await.unwrap();
-        let bytes = axum::body::to_bytes(b.into_body(), 64).await.unwrap();
-        assert_eq!(&bytes[..], b"anon");
+    #[test]
+    fn anon_without_cookie() {
+        let (pool, _conn) = test_pool();
+        let read = pool.read_conn().unwrap();
+        let out = load(&read, &HeaderMap::new());
+        assert!(out.user.is_none() && out.expired_hash.is_none());
     }
 
     #[tokio::test]
@@ -89,45 +93,57 @@ mod tests {
         drop(conn);
         let (raw, hash) = crate::auth::token::new_token();
         let p2 = pool.clone();
-        db::blocking(&p2, move |c| db::sessions::create(c, &hash, uid, db::sessions::expiry_secs(3600))).await.unwrap();
-        let req = Request::builder().uri("/").header("cookie", format!("fondasi_session={raw}")).body(axum::body::Body::empty()).unwrap();
-        let resp = app(pool.clone()).oneshot(req).await.unwrap();
-        let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
-        assert_eq!(&bytes[..], b"lu@t.id");
+        db::write(&p2, move |c| {
+            db::sessions::create(c, &hash, uid, db::sessions::expiry_secs(3600))
+        })
+        .await
+        .unwrap();
+        let read = pool.read_conn().unwrap();
+        let out = load(
+            &read,
+            &headers_with_cookie(&format!("fondasi_session={raw}")),
+        );
+        assert_eq!(out.user.unwrap().email, "lu@t.id");
 
-        // expire it -> anon + row deleted
+        // expire it -> anon + hash reported for deletion; delete via writer, count 0
         let p3 = pool.clone();
-        db::blocking(&p3, move |c| {
+        db::write(&p3, |c| {
             c.execute("UPDATE sessions SET expires_at=strftime('%s','now')-1", [])
-        }).await.unwrap();
-        let req = Request::builder().uri("/").header("cookie", format!("fondasi_session={raw}")).body(axum::body::Body::empty()).unwrap();
-        let resp = app(pool.clone()).oneshot(req).await.unwrap();
-        let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
-        assert_eq!(&bytes[..], b"anon");
+        })
+        .await
+        .unwrap();
+        let out = load(
+            &read,
+            &headers_with_cookie(&format!("fondasi_session={raw}")),
+        );
+        assert!(out.user.is_none());
+        let h = out.expired_hash.clone().unwrap();
         let p4 = pool.clone();
-        let left: i64 = db::blocking(&p4, move |c| {
-            c.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
-        }).await.unwrap();
+        db::write(&p4, move |c| db::sessions::delete(c, &h))
+            .await
+            .unwrap();
+        let read2 = pool.read_conn().unwrap();
+        let left: i64 = read2
+            .query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(left, 0);
     }
 
-    #[tokio::test]
-    async fn unknown_token_is_anon() {
-        let (pool, _) = test_pool();
-        let req = Request::builder().uri("/").header("cookie", "fondasi_session=doesnotexist").body(axum::body::Body::empty()).unwrap();
-        let resp = app(pool).oneshot(req).await.unwrap();
-        let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
-        assert_eq!(&bytes[..], b"anon");
+    #[test]
+    fn unknown_token_is_anon() {
+        let (pool, _conn) = test_pool();
+        let read = pool.read_conn().unwrap();
+        let out = load(&read, &headers_with_cookie("fondasi_session=doesnotexist"));
+        assert!(out.user.is_none());
     }
 
-    #[tokio::test]
-    async fn db_error_is_anon() {
+    #[test]
+    fn db_error_is_anon() {
         let (pool, conn) = test_pool();
         conn.execute("DROP TABLE sessions", []).unwrap();
         drop(conn);
-        let req = Request::builder().uri("/").header("cookie", "fondasi_session=whatever").body(axum::body::Body::empty()).unwrap();
-        let resp = app(pool).oneshot(req).await.unwrap();
-        let bytes = axum::body::to_bytes(resp.into_body(), 64).await.unwrap();
-        assert_eq!(&bytes[..], b"anon");
+        let read = pool.read_conn().unwrap();
+        let out = load(&read, &headers_with_cookie("fondasi_session=whatever"));
+        assert!(out.user.is_none());
     }
 }

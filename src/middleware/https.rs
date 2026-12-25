@@ -1,9 +1,4 @@
-use axum::{
-    extract::{Request, State},
-    http::{HeaderMap, StatusCode, header},
-    middleware::Next,
-    response::{IntoResponse, Response},
-};
+use ntex::http::{HeaderMap, header};
 
 /// True when the request arrived over HTTPS, directly or behind a
 /// reverse proxy (Cloudflare/Caddy) forwarding the scheme in
@@ -15,70 +10,79 @@ pub fn is_tls(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case("https"))
 }
 
-/// Redirect plain-HTTP requests to the https:// equivalent, preserving
-/// path and query. `enabled` should follow the public URL (true when
-/// BASE_URL=https://...): with an http:// BASE_URL (bare-IP installs
-/// without a domain) it stays off so direct-IP deploys keep working.
-/// Mount on the HTML group only — machine endpoints (/healthz, /static,
-/// /favicon.ico, /.well-known/*) stay plain HTTP so local health polls
-/// and edge fetches never break. 307 keeps the method and body intact
-/// (a 301 would downgrade POSTs to GET and drop form data). Requests
-/// without any host (malformed, never happens through real proxies)
-/// pass through instead of redirecting nowhere.
-pub async fn force_https(State(enabled): State<bool>, req: Request, next: Next) -> Response {
-    if enabled && !is_tls(req.headers()) {
-        let host = req
-            .headers()
-            .get(header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .or_else(|| req.uri().host());
-        let pq = req.uri().path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
-        if let Some(host) = host {
-            let url = format!("https://{host}{pq}");
-            return (StatusCode::TEMPORARY_REDIRECT, [(header::LOCATION, url)], "").into_response();
-        }
+/// The https:// redirect target for a plain-HTTP request, preserving
+/// path and query — or None when no redirect applies (already TLS, or
+/// no host to build the URL from). `enabled` should follow the public
+/// URL (true when BASE_URL=https://...): with an http:// BASE_URL
+/// (bare-IP installs without a domain) it stays off so direct-IP
+/// deploys keep working. Applied to the HTML group only by the
+/// https filter — machine endpoints (/healthz, /static, /favicon.ico,
+/// /.well-known/*) stay plain HTTP so local health polls and edge
+/// fetches never break. 307 keeps the method and body intact (a 301
+/// would downgrade POSTs to GET and drop form data).
+pub fn redirect_target(
+    enabled: bool,
+    headers: &HeaderMap,
+    uri_host: Option<&str>,
+    path_and_query: &str,
+) -> Option<String> {
+    if !enabled || is_tls(headers) {
+        return None;
     }
-    next.run(req).await
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .or(uri_host)?;
+    Some(format!("https://{host}{path_and_query}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Router, routing::get};
-    use tower::ServiceExt;
 
-    fn app(enabled: bool) -> Router {
-        async fn ok() -> &'static str {
-            "ok"
+    fn headers(host: Option<&str>, xfp: Option<&str>) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        if let Some(host) = host {
+            h.insert(header::HOST, host.parse().unwrap());
         }
-        Router::new().route("/", get(ok).post(ok)).layer(axum::middleware::from_fn_with_state(enabled, force_https))
-    }
-
-    async fn resp(app: Router, uri: &str, xfp: Option<&str>) -> Response {
-        let mut b = Request::builder().uri(uri).header("host", "demo.example.com");
-        if let Some(p) = xfp {
-            b = b.header("x-forwarded-proto", p);
+        if let Some(xfp) = xfp {
+            h.insert(ntex::http::header::HeaderName::from_static("x-forwarded-proto"), xfp.parse().unwrap());
         }
-        app.oneshot(b.body(axum::body::Body::empty()).unwrap()).await.unwrap()
+        h
     }
 
-    #[tokio::test]
-    async fn redirects_plain_http_preserving_path_and_query() {
-        let r = resp(app(true), "/login?next=/todos", None).await;
-        assert_eq!(r.status(), StatusCode::TEMPORARY_REDIRECT);
-        assert_eq!(r.headers()[header::LOCATION], "https://demo.example.com/login?next=/todos");
+    #[test]
+    fn redirects_plain_http_preserving_path_and_query() {
+        let t = redirect_target(
+            true,
+            &headers(Some("demo.example.com"), None),
+            None,
+            "/login?next=/todos",
+        );
+        assert_eq!(t.as_deref(), Some("https://demo.example.com/login?next=/todos"));
     }
 
-    #[tokio::test]
-    async fn passes_through_on_https() {
-        let r = resp(app(true), "/", Some("https")).await;
-        assert_eq!(r.status(), StatusCode::OK);
+    #[test]
+    fn passes_through_on_https() {
+        assert_eq!(
+            redirect_target(true, &headers(Some("demo.example.com"), Some("https")), None, "/"),
+            None
+        );
     }
 
-    #[tokio::test]
-    async fn disabled_for_http_base_url() {
+    #[test]
+    fn disabled_for_http_base_url() {
         // Bare-IP installs (BASE_URL=http://...) keep working over plain HTTP.
-        let r = resp(app(false), "/", None).await;
-        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(
+            redirect_target(false, &headers(Some("demo.example.com"), None), None, "/"),
+            None
+        );
+    }
+
+    #[test]
+    fn host_falls_back_to_uri_and_missing_host_passes_through() {
+        let t = redirect_target(true, &headers(None, None), Some("uri.example.com"), "/x");
+        assert_eq!(t.as_deref(), Some("https://uri.example.com/x"));
+        assert_eq!(redirect_target(true, &headers(None, None), None, "/x"), None);
     }
 }

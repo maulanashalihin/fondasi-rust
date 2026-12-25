@@ -1,19 +1,17 @@
-use axum::{
-    Router,
-    extract::State,
-    http::{HeaderMap, StatusCode, header},
-    response::{Html, IntoResponse},
-    routing::{get, post},
-};
+use ntex::http::{HeaderMap, StatusCode, header};
+use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::Deserialize;
 
-use super::{AppState, Ctx};
+use super::{Ctx, WorkerState, html, text_status};
 use crate::{auth, db, templates, validate};
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/profile", get(page).post(update_name))
-        .route("/profile/password", post(update_password))
+pub fn register(cfg: &mut web::ServiceConfig<WorkerState, ()>) {
+    cfg.service(
+        web::resource("/profile")
+            .route(web::get().to_with_state(page))
+            .route(web::post().to_with_state(update_name)),
+    );
+    cfg.service(web::resource("/profile/password").route(web::post().to_with_state(update_password)));
 }
 
 #[derive(Deserialize, Default)]
@@ -32,11 +30,9 @@ struct PasswordForm {
     password_confirm: String,
 }
 
-async fn load_row(s: &AppState, email: &str) -> Option<crate::db::models::UserRow> {
-    let pool = s.pool.clone();
+fn load_row(s: &WorkerState, email: &str) -> Option<crate::db::models::UserRow> {
     let email = email.to_string();
-    db::blocking(&pool, move |c| db::users::by_email(c, &email).map_err(|e| e.to_string()))
-        .await
+    s.read(|c| db::users::by_email(c, &email).map_err(|e| e.to_string()))
         .ok()
         .flatten()
 }
@@ -94,26 +90,28 @@ fn render(ctx: &Ctx, args: RenderArgs) -> String {
     )
 }
 
-fn redirect_profile(mut headers: HeaderMap, kind: &str, msg: &str) -> impl IntoResponse {
+fn redirect_profile(mut headers: HeaderMap, kind: &str, msg: &str) -> HttpResponse {
     crate::middleware::flash::set_flash(&mut headers, kind, msg);
     headers.insert(header::LOCATION, "/profile".parse().unwrap());
-    (StatusCode::SEE_OTHER, headers, String::new()).into_response()
+    super::with_headers(StatusCode::SEE_OTHER, headers, String::new())
 }
 
-async fn page(State(s): State<AppState>, ctx: Ctx) -> impl IntoResponse {
+async fn page(s: &WorkerState, _: (), req: HttpRequest) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
     let u = ctx.user.clone().unwrap();
-    let row = load_row(&s, &u.email).await;
+    let row = load_row(s, &u.email);
     let name_value = row.as_ref().map(|r| r.name.clone()).unwrap_or_default();
-    Html(render(&ctx, RenderArgs { row, name_value, name_err: String::new(), current_err: String::new(), password_err: String::new(), confirm_err: String::new() }))
-        .into_response()
+    html(render(&ctx, RenderArgs { row, name_value, name_err: String::new(), current_err: String::new(), password_err: String::new(), confirm_err: String::new() }))
 }
 
-async fn update_name(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<NameForm>) -> impl IntoResponse {
+async fn update_name(s: &WorkerState, _: (), req: HttpRequest, f: web::types::Form<NameForm>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let f = f.into_inner();
     let u = ctx.user.clone().unwrap();
     let name = f.name.trim().to_string();
     if !validate::max_len(&name, 60) {
-        let row = load_row(&s, &u.email).await;
-        return Html(render(
+        let row = load_row(s, &u.email);
+        return html(render(
             &ctx,
             RenderArgs {
                 row,
@@ -123,8 +121,7 @@ async fn update_name(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::F
                 password_err: String::new(),
                 confirm_err: String::new(),
             },
-        ))
-        .into_response();
+        ));
     }
     let pool = s.pool.clone();
     let uid = u.id;
@@ -133,20 +130,23 @@ async fn update_name(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::F
         .await
         .is_err()
     {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "profile update failed").into_response();
+        return text_status(StatusCode::INTERNAL_SERVER_ERROR, "profile update failed");
     }
-    redirect_profile(HeaderMap::new(), "success", "Profile updated.").into_response()
+    redirect_profile(HeaderMap::new(), "success", "Profile updated.")
 }
 
 async fn update_password(
-    State(s): State<AppState>,
-    ctx: Ctx,
-    axum::Form(f): axum::Form<PasswordForm>,
-) -> impl IntoResponse {
+    s: &WorkerState,
+    _: (),
+    req: HttpRequest,
+    f: web::types::Form<PasswordForm>,
+) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let f = f.into_inner();
     let u = ctx.user.clone().unwrap();
-    let row = match load_row(&s, &u.email).await {
+    let row = match load_row(s, &u.email) {
         Some(r) => r,
-        None => return (StatusCode::INTERNAL_SERVER_ERROR, "profile load failed").into_response(),
+        None => return text_status(StatusCode::INTERNAL_SERVER_ERROR, "profile load failed"),
     };
     let has_password = !row.password_hash.is_empty();
 
@@ -172,14 +172,13 @@ async fn update_password(
     if !current_err.is_empty() || !password_err.is_empty() || !confirm_err.is_empty() {
         let name_value = row.name.clone();
         let row_opt = Some(row);
-        return Html(render(&ctx, RenderArgs { row: row_opt, name_value, name_err: String::new(), current_err, password_err, confirm_err }))
-            .into_response();
+        return html(render(&ctx, RenderArgs { row: row_opt, name_value, name_err: String::new(), current_err, password_err, confirm_err }));
     }
 
     let password = f.password.clone();
     let hash = match auth::password::hash(&password) {
         Ok(h) => h,
-        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "hash fail").into_response(),
+        Err(_) => return text_status(StatusCode::INTERNAL_SERVER_ERROR, "hash fail"),
     };
     let current_hash = crate::cookies::get(&ctx.headers, auth::token::SESSION_COOKIE)
         .map(|raw| auth::token::hash_token(&raw))
@@ -196,24 +195,24 @@ async fn update_password(
     })
     .await;
     if wrote.is_err() {
-        return (StatusCode::INTERNAL_SERVER_ERROR, "password update failed").into_response();
+        return text_status(StatusCode::INTERNAL_SERVER_ERROR, "password update failed");
     }
-    redirect_profile(HeaderMap::new(), "success", "Password updated.").into_response()
+    redirect_profile(HeaderMap::new(), "success", "Password updated.")
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::testsupport;
-    use axum::http::StatusCode;
+    use ntex::http::StatusCode;
 
-    #[tokio::test]
+    #[ntex::test]
     async fn profile_ops() {
         let mut t = testsupport::T::login("prof@t.id").await;
 
         // profile page renders summary + forms; anon redirects to login
         let (s, b) = t.get("/profile").await;
         assert!(s == StatusCode::OK && b.contains("prof@t.id") && b.contains("/profile/password"), "{b}");
-        let mut anon = testsupport::T::anon(&t.state);
+        let mut anon = testsupport::T::anon(&t.state).await;
         let (s, _) = anon.get("/profile").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
 
@@ -227,7 +226,7 @@ mod tests {
         assert!(s == StatusCode::OK && b.contains("New Name") && b.contains("Profile updated."), "{b}");
 
         // second session (must be revoked by the password change)
-        let mut t2 = testsupport::T::anon(&t.state);
+        let mut t2 = testsupport::T::anon(&t.state).await;
         let (s, _, _) = t2.post("/login", "email=prof@t.id&password=password123").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
 
@@ -260,7 +259,7 @@ mod tests {
         assert_eq!(s, StatusCode::SEE_OTHER);
 
         // old password rejected, new one works
-        let mut t3 = testsupport::T::anon(&t.state);
+        let mut t3 = testsupport::T::anon(&t.state).await;
         let (s, _, b) = t3.post("/login", "email=prof@t.id&password=password123").await;
         assert!(s == StatusCode::OK && b.contains("wrong email or password"), "{b}");
         let (s, _, _) = t3.post("/login", "email=prof@t.id&password=newpassword456").await;

@@ -3,23 +3,22 @@
 //! Device-flow approvals mint rows here too — this page is where the
 //! user audits and cuts them off.
 
-use axum::{
-    Router,
-    extract::{Form, Path, State},
-    http::{HeaderMap, StatusCode, header},
-    response::{Html, IntoResponse},
-    routing::{get, post},
-};
+use ntex::http::{HeaderMap, StatusCode};
+use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::Deserialize;
 
-use super::{AppState, Ctx};
+use super::{Ctx, WorkerState, html, redirect_to};
 use crate::{auth, db, templates};
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/settings/api-keys", get(page))
-        .route("/settings/api-keys", post(create))
-        .route("/settings/api-keys/{id}/revoke", post(revoke))
+pub fn register(cfg: &mut web::ServiceConfig<WorkerState, ()>) {
+    cfg.service(
+        web::resource("/settings/api-keys")
+            .route(web::get().to_with_state(page))
+            .route(web::post().to_with_state(create)),
+    );
+    cfg.service(
+        web::resource("/settings/api-keys/{id}/revoke").route(web::post().to_with_state(revoke)),
+    );
 }
 
 /// New raw API token: `fondasi_` + 24 random bytes as hex (48 chars).
@@ -52,9 +51,9 @@ fn items(rows: Vec<db::tokens::TokenRow>) -> Vec<templates::TokenItem> {
         .collect()
 }
 
-fn render(ctx: &Ctx, tokens: Vec<templates::TokenItem>, new_key: String, error: String) -> impl IntoResponse {
+fn render(ctx: &Ctx, tokens: Vec<templates::TokenItem>, new_key: String, error: String) -> HttpResponse {
     let body = templates::s(templates::ApiKeysT { csrf: ctx.csrf.clone(), tokens, new_key, error });
-    Html(templates::page(
+    html(templates::page(
         &templates::Ctx {
             title: "api-keys",
             desc: "Your personal API tokens.",
@@ -64,18 +63,17 @@ fn render(ctx: &Ctx, tokens: Vec<templates::TokenItem>, new_key: String, error: 
         },
         body,
     ))
-    .into_response()
 }
 
-async fn list_items(s: &AppState, uid: i64) -> Vec<templates::TokenItem> {
-    let pool = s.pool.clone();
-    let rows = db::blocking(&pool, move |c| db::tokens::list_by_user(c, uid)).await.unwrap_or_default();
+fn list_items(s: &WorkerState, uid: i64) -> Vec<templates::TokenItem> {
+    let rows = s.read(|c| db::tokens::list_by_user(c, uid)).unwrap_or_default();
     items(rows)
 }
 
-async fn page(State(s): State<AppState>, ctx: Ctx) -> impl IntoResponse {
+async fn page(s: &WorkerState, _: (), req: HttpRequest) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
     let uid = ctx.user.clone().unwrap().id;
-    render(&ctx, list_items(&s, uid).await, String::new(), String::new()).into_response()
+    render(&ctx, list_items(s, uid), String::new(), String::new())
 }
 
 #[derive(Deserialize, Default)]
@@ -84,7 +82,9 @@ struct CreateForm {
     name: String,
 }
 
-async fn create(State(s): State<AppState>, ctx: Ctx, Form(f): Form<CreateForm>) -> impl IntoResponse {
+async fn create(s: &WorkerState, _: (), req: HttpRequest, f: web::types::Form<CreateForm>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let f = f.into_inner();
     let uid = ctx.user.clone().unwrap().id;
     let name = sanitize_name(&f.name);
     let raw = new_raw_token();
@@ -94,31 +94,36 @@ async fn create(State(s): State<AppState>, ctx: Ctx, Form(f): Form<CreateForm>) 
     let name2 = name.clone();
     let wrote = db::write(&pool, move |c| db::tokens::create(c, uid, &name2, &hash, &suffix)).await;
     if wrote.is_err() {
-        return render(&ctx, list_items(&s, uid).await, String::new(), "could not create the key — try again".to_string()).into_response();
+        return render(&ctx, list_items(s, uid), String::new(), "could not create the key — try again".to_string());
     }
-    render(&ctx, list_items(&s, uid).await, raw, String::new()).into_response()
+    render(&ctx, list_items(s, uid), raw, String::new())
 }
 
-async fn revoke(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {
+async fn revoke(s: &WorkerState, _: (), req: HttpRequest, id: web::types::Path<i64>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let id = id.into_inner();
     let uid = ctx.user.clone().unwrap().id;
     let pool = s.pool.clone();
     let _ = db::write(&pool, move |c| db::tokens::revoke(c, id, uid)).await;
     let mut h = HeaderMap::new();
     crate::middleware::flash::set_flash(&mut h, "success", "API key revoked.");
-    h.insert(header::LOCATION, "/settings/api-keys".parse().unwrap());
-    (StatusCode::SEE_OTHER, h, String::new()).into_response()
+    let mut resp = redirect_to(StatusCode::SEE_OTHER, "/settings/api-keys");
+    for (k, v) in h.iter() {
+        resp.headers_mut().append(k.clone(), v.clone());
+    }
+    resp
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::testsupport;
-    use axum::http::StatusCode;
+    use ntex::http::StatusCode;
 
-    #[tokio::test]
+    #[ntex::test]
     async fn api_keys_page_lifecycle() {
         let mut t = testsupport::T::login("keys@t.id").await;
         // Anon is bounced to login (with return URL).
-        let mut anon = testsupport::T::anon(&t.state);
+        let mut anon = testsupport::T::anon(&t.state).await;
         let (s, _) = anon.get("/settings/api-keys").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
 
@@ -144,7 +149,7 @@ mod tests {
         let id: i64 = testsupport::q(&t.state, "SELECT id FROM api_tokens WHERE name='CI runner'").await;
         let (s, h, _) = t.post(&format!("/settings/api-keys/{id}/revoke"), "").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/settings/api-keys");
+        assert_eq!(h.get(ntex::http::header::LOCATION).unwrap(), "/settings/api-keys");
         let (s, b) = t.get("/settings/api-keys").await;
         assert!(s == StatusCode::OK && b.contains("API key revoked.") && b.contains("no keys yet"), "{b}");
     }

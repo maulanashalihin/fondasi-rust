@@ -133,11 +133,9 @@ mod tests {
         let (pool, _conn) = test_pool();
         let (pool, sender) = state(pool);
         enqueue_mail(&pool, "a@t.id", "hi", "<p>hi</p>", "hi").await.unwrap();
-        let p2 = pool.clone();
-        assert_eq!(db::blocking(&p2, |c| db::jobs::count(c)).await.unwrap(), 1);
+        assert_eq!(db::query(&pool.read_conn().unwrap(), db::jobs::count).unwrap(), 1);
         assert!(run_once(&pool, &sender).await);
-        let p3 = pool.clone();
-        assert_eq!(db::blocking(&p3, |c| db::jobs::count(c)).await.unwrap(), 0);
+        assert_eq!(db::query(&pool.read_conn().unwrap(), db::jobs::count).unwrap(), 0);
         assert!(!run_once(&pool, &sender).await);
     }
 
@@ -151,14 +149,12 @@ mod tests {
             assert!(run_once(&pool, &fail).await);
             // force due again (backoff is 5 min)
             let p = pool.clone();
-            db::blocking(&p, |c| c.execute("UPDATE jobs SET run_at = datetime('now', '-1 minute')", [])).await.unwrap();
+            db::write(&p, |c| c.execute("UPDATE jobs SET run_at = datetime('now', '-1 minute')", [])).await.unwrap();
         }
-        let p = pool.clone();
-        assert_eq!(db::blocking(&p, |c| db::jobs::count(c)).await.unwrap(), 1);
+        assert_eq!(db::query(&pool.read_conn().unwrap(), db::jobs::count).unwrap(), 1);
         // 5th failure: poison, dropped
         assert!(run_once(&pool, &fail).await);
-        let p = pool.clone();
-        assert_eq!(db::blocking(&p, |c| db::jobs::count(c)).await.unwrap(), 0);
+        assert_eq!(db::query(&pool.read_conn().unwrap(), db::jobs::count).unwrap(), 0);
         assert!(!run_once(&pool, &fail).await);
     }
 
@@ -176,7 +172,7 @@ mod tests {
     async fn send_mail_falls_back_to_sync_on_enqueue_failure() {
         let (pool, _conn) = test_pool();
         let p = pool.clone();
-        db::blocking(&p, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
+        db::write(&p, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
         // enqueue fails (no table) -> sync send path instead
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let sender: Arc<dyn mail::Sender> = Arc::new(FlagSender { sent: flag.clone() });
@@ -188,7 +184,7 @@ mod tests {
     async fn run_once_false_when_claim_fails() {
         let (pool, _conn) = test_pool();
         let p = pool.clone();
-        db::blocking(&p, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
+        db::write(&p, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
         let (pool, sender) = state(pool);
         assert!(!run_once(&pool, &sender).await);
     }
@@ -202,8 +198,7 @@ mod tests {
         // let the 1s ticker fire at least once, then stop it
         tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
         poller.abort();
-        let p = pool.clone();
-        assert_eq!(db::blocking(&p, |c| db::jobs::count(c)).await.unwrap(), 0);
+        assert_eq!(db::query(&pool.read_conn().unwrap(), db::jobs::count).unwrap(), 0);
     }
 
     #[tokio::test]
@@ -211,12 +206,11 @@ mod tests {
         let (pool, _conn) = test_pool();
         let (pool, sender) = state(pool);
         let p = pool.clone();
-        db::blocking(&p, |c| db::jobs::enqueue(c, db::jobs::KIND_MAIL, "{oops")).await.unwrap();
+        db::write(&p, |c| db::jobs::enqueue(c, db::jobs::KIND_MAIL, "{oops")).await.unwrap();
         assert!(run_once(&pool, &sender).await);
         let p = pool.clone();
-        db::blocking(&p, |c| db::jobs::enqueue(c, "bogus-kind", "{}")).await.unwrap();
+        db::write(&p, |c| db::jobs::enqueue(c, "bogus-kind", "{}")).await.unwrap();
         assert!(run_once(&pool, &sender).await);
-        let p = pool.clone();
-        assert_eq!(db::blocking(&p, |c| db::jobs::count(c)).await.unwrap(), 0);
+        assert_eq!(db::query(&pool.read_conn().unwrap(), db::jobs::count).unwrap(), 0);
     }
 }

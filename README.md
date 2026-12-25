@@ -13,7 +13,7 @@
 Production starter for small-team web apps: auth + CRUD + SQLite in
 one binary, one file. Rust port of
 [fondasi](https://github.com/maulanashalihin/fondasi) —
-`axum + SQLite (rusqlite, bundled — no system libs) + askama + argon2id`,
+`ntex + SQLite (rusqlite, bundled — no system libs) + askama + argon2id`,
 HTMX/Alpine, rusqlite_migration migrations.
 
 **Deploy in under a second — or let your AI agent do it.**
@@ -262,8 +262,8 @@ Same fondasi DX and auth flows as the Go version, rebuilt on Rust:
 
 | fondasi Go | fondasi-rust |
 |---|---|
-| chi | axum 0.8 |
-| modernc/sqlite + sqlc + goose | rusqlite (bundled) + r2d2 pool + rusqlite_migration (embedded) |
+| chi | ntex 4 (tokio backend) |
+| modernc/sqlite + sqlc + goose | rusqlite (bundled) + per-worker read connections + single-writer group commit + rusqlite_migration (embedded) |
 | templ | askama (compiled, type-checked) |
 | argon2id | argon2 (RustCrypto, same PHC `$argon2id$v=19$m=65536,t=3,p=1`) |
 | nosurf CSRF | Double-Submit-Cookie middleware (on, except `APP_ENV=dev`) |
@@ -327,7 +327,7 @@ list) and concurrent writes favor Rust ~2.8× in count-verified inserts/s.
 Scoping flash/session/CSRF/CSP off the machine endpoints (same-day, same
 protocol) lifted `/healthz` 90k→93k and `security.txt` 103k→118k — the
 remaining gap to a bare route is header bytes and the always-on
-observability layers (request-id, access log, recover), not the DB pool.
+observability layers (request-id, access log), not the DB layer.
 Flipping the new `ACCESS_LOG=false` knob confirms it (94k→137k, matching
 the fully-bare 135k ablation).
 An earlier run also
@@ -403,10 +403,10 @@ Prod refuses to boot with `EMAIL_DRIVER=log` or a localhost `BASE_URL`.
 ```
 src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
 src/config.rs      # validated env config
-src/db.rs          # open + auto-sized read pool + single-writer thread + migrate; src/serve.rs idle-reap accept loop
+src/db.rs          # open + per-worker read connections + single-writer thread (group commit) + migrate; ntex HttpServiceConfig does idle-reap (120s) / write timeout (420s)
 src/db/<domain>.rs # ONE typed fn per query, raw SQL (dulak pattern, NOT codegen)
 src/auth|mail|cookies|assets|templates
-src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover
+src/middleware/    # flash, session, csrf, security, ratelimit, requestid
 src/handler/       # one file per domain: auth, todos, notes, errors, api (REST v1), device (RFC 8628), api_keys (+ testsupport for tests)
 migrations/        # rusqlite_migration, embedded in the binary (00001–00012)
 web/assets/        # input.css + app.js + theme.js + favicon.svg + package.json (sources, edited; app.js always bundled, *.ts/*.tsx each become a bundle, npm opt-in via `just js`)

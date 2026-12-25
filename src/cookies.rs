@@ -1,10 +1,10 @@
-use axum::http::HeaderMap;
+use ntex::http::HeaderMap;
 
 /// Read a cookie from the Cookie header. Good enough for our needs
 /// (one cookie per name, no fancy attributes).
 pub fn get(headers: &HeaderMap, name: &str) -> Option<String> {
     let prefix = format!("{name}=");
-    for h in headers.get_all(axum::http::header::COOKIE).iter() {
+    for h in headers.get_all(ntex::http::header::COOKIE) {
         for part in h.to_str().unwrap_or("").split(';') {
             let part = part.trim();
             if let Some(v) = part.strip_prefix(&prefix) {

@@ -46,12 +46,12 @@ pub struct Config {
     pub access_log: AccessLogMode,
     /// Log DB queries slower than this (ms). 0 = off.
     /// `SLOW_QUERY_MS=100` is a sane prod default; dev stays quiet.
-    /// All DB access funnels through `db::blocking()`, which does the timing.
+    /// All DB access funnels through `db::query()`/`db::write()`, which do the timing.
     pub slow_query_ms: i64,
-    /// Read-pool size (`DB_POOL_SIZE`). 0 = automatic: one connection per
-    /// logical CPU (see `db::default_pool_size()`), so every VPS size gets
-    /// the right number without editing config. Set explicitly only to
-    /// overrule the default (tiny VPS, shared box, load experiments).
+    /// Worker/read-connection count (`DB_POOL_SIZE`). 0 = automatic: one
+    /// per logical CPU (see `db::default_pool_size()`), so every VPS size
+    /// gets the right number without editing config. Set explicitly only
+    /// to overrule the default (tiny VPS, shared box, load experiments).
     pub db_pool_size: i64,
     /// Serve JSON when `Accept: application/json` on list pages
     /// (todos/notes). Same handlers, no extra routes.

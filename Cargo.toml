@@ -10,17 +10,18 @@ name = "fondasi-rust"
 path = "src/main.rs"
 
 [dependencies]
-axum = { version = "0.8", features = ["multipart"] }
+ntex = { version = "4", features = ["tokio", "compress", "serde"] }
+ntex-multipart = "4"
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 tokio = { version = "1", features = ["full"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
-r2d2 = "0.8"
-r2d2_sqlite = "0.38"
 rusqlite_migration = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
-tower-http = { version = "0.6", features = ["trace", "catch-panic"] }
 argon2 = "0.5"
 rand = "0.8"
 base64 = "0.22"
@@ -32,16 +33,9 @@ sha2 = "0.10"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "rustls", "rustls-tls"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "stream", "rustls-tls"] }
 askama = "0.14.0"
-tokio-stream = "0.1"
-http = "1"
-hyper = { version = "1" }
-hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
-tower = { version = "0.5", features = ["util"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
-tower = { version = "0.5", features = ["util"] }
-http-body-util = "0.1"
 
 [build-dependencies]
 sha2 = "0.10"
@@ -58,3 +52,8 @@ opt-level = 3
 [workspace]
 members = ["tools/new", "tools/dev", "tools/backup"]
 default-members = ["."]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

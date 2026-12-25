@@ -1,26 +1,24 @@
 use std::collections::HashMap;
 
-use axum::{
-    Router,
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode, header},
-    response::{Html, IntoResponse},
-    routing::{get, post},
-};
+use ntex::http::StatusCode;
+use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::Deserialize;
 
-use super::{AppState, Ctx, json, wants_json};
+use super::{Ctx, WorkerState, html, json, redirect_to, text_status, wants_json};
 use crate::{db, templates};
 
 pub const PER_PAGE: i64 = 10;
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/notes", get(page).post(create))
-        .route("/notes/new", get(new_page))
-        .route("/notes/{id}/edit", get(edit_page))
-        .route("/notes/{id}", post(update))
-        .route("/notes/{id}/delete", post(delete))
+pub fn register(cfg: &mut web::ServiceConfig<WorkerState, ()>) {
+    cfg.service(
+        web::resource("/notes")
+            .route(web::get().to_with_state(page))
+            .route(web::post().to_with_state(create)),
+    );
+    cfg.service(web::resource("/notes/new").route(web::get().to_with_state(new_page)));
+    cfg.service(web::resource("/notes/{id}/edit").route(web::get().to_with_state(edit_page)));
+    cfg.service(web::resource("/notes/{id}").route(web::post().to_with_state(update)));
+    cfg.service(web::resource("/notes/{id}/delete").route(web::post().to_with_state(delete)));
 }
 
 fn page_of(q: &HashMap<String, String>) -> i64 {
@@ -47,23 +45,23 @@ struct NoteForm {
     body: String,
 }
 
-async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
+async fn page(s: &WorkerState, _: (), req: HttpRequest, q: web::types::Query<HashMap<String, String>>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let q = q.into_inner();
     let u = ctx.user.clone().unwrap();
     let query = q.get("q").cloned().unwrap_or_default();
     let page = page_of(&q);
-    let pool = s.pool.clone();
     let (rows, total) = if query.is_empty() {
-        db::blocking(&pool, move |c| {
+        s.read(|c| {
             let rows = db::notes::list_page(c, u.id, PER_PAGE, (page - 1) * PER_PAGE)?;
             let total = db::notes::count(c, u.id)?;
             Ok::<_, rusqlite::Error>((rows, total))
         })
-        .await
         .unwrap_or_default()
     } else {
         let q2 = query.clone();
         let fq = db::notes::fts_query(&q2);
-        db::blocking(&pool, move |c| {
+        s.read(|c| {
             // FTS5 prefix match first (bm25 ranking); LIKE fallback when the
             // query has no usable tokens (symbols only) or FTS errors.
             if !fq.is_empty() {
@@ -76,27 +74,26 @@ async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<Strin
             let total = db::notes::count_search(c, u.id, &q2)?;
             Ok::<_, rusqlite::Error>((rows, total))
         })
-        .await
         .unwrap_or_default()
     };
     let list = list_html(rows.clone(), &query, &ctx.csrf);
     // htmx live search (hx-get on the form + hx-push-url): swap only #list.
     // Direct visits and no-JS submits get the full page below.
     if ctx.headers.contains_key("hx-request") {
-        return Html(list).into_response();
+        return html(list);
     }
     if s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers) {
         return json(
             StatusCode::OK,
             serde_json::json!({"data": items_of(rows), "q": query, "page": page, "total_pages": total_pages(total), "total": total}),
         )
-        .into_response();
+        ;
     }
     let body = templates::s(templates::NotesT {
         csrf: ctx.csrf.clone(), q: query.clone(), list,
         page, total_pages: total_pages(total), base: base(&query),
     });
-    Html(render_page(&ctx, body)).into_response()
+    html(render_page(&ctx, body))
 }
 
 fn list_html(rows: Vec<db::notes::NoteRow>, q: &str, csrf: &str) -> String {
@@ -111,7 +108,9 @@ fn render_page(ctx: &Ctx, body: String) -> String {
     }, body)
 }
 
-async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<NoteForm>) -> impl IntoResponse {
+async fn create(s: &WorkerState, _: (), req: HttpRequest, f: web::types::Form<NoteForm>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let f = f.into_inner();
     let u = ctx.user.clone().unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
     let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
@@ -120,12 +119,12 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
         let msg = crate::validate::get(&errs, "title");
         let msg = if msg.is_empty() { crate::validate::get(&errs, "body") } else { msg }.to_string();
         if want_json {
-            return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg})).into_response();
+            return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg}));
         }
         if is_hx {
-            return Html(templates::s(templates::ErrorFragmentT { msg })).into_response();
+            return html(templates::s(templates::ErrorFragmentT { msg }));
         }
-        return (StatusCode::BAD_REQUEST, msg).into_response();
+        return text_status(StatusCode::BAD_REQUEST, msg);
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
@@ -133,9 +132,9 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
         Ok(id) => id,
         Err(_) => {
             if want_json {
-                return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note create failed"})).into_response();
+                return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note create failed"}));
             }
-            return (StatusCode::INTERNAL_SERVER_ERROR, "note create failed").into_response();
+            return text_status(StatusCode::INTERNAL_SERVER_ERROR, "note create failed");
         }
     };
     if want_json {
@@ -143,35 +142,38 @@ async fn create(State(s): State<AppState>, ctx: Ctx, axum::Form(f): axum::Form<N
             StatusCode::CREATED,
             serde_json::json!({"data": {"id": id, "title": f.title, "body": f.body}}),
         )
-        .into_response();
+        ;
     }
     if is_hx {
-        let pool = s.pool.clone();
-        let rows = db::blocking(&pool, move |c| db::notes::list_page(c, u.id, PER_PAGE, 0)).await.unwrap_or_default();
-        return Html(list_html(rows, "", &ctx.csrf)).into_response();
+        let rows = s.read(|c| db::notes::list_page(c, u.id, PER_PAGE, 0)).unwrap_or_default();
+        return html(list_html(rows, "", &ctx.csrf));
     }
-    let mut h = HeaderMap::new();
-    h.insert(header::LOCATION, "/notes".parse().unwrap());
-    (StatusCode::SEE_OTHER, h, String::new()).into_response()
+    redirect_to(StatusCode::SEE_OTHER, "/notes")
 }
 
-async fn new_page(ctx: Ctx) -> impl IntoResponse {
+async fn new_page(_s: &WorkerState, _: (), req: HttpRequest) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
     let body = templates::s(templates::NoteNewT { csrf: ctx.csrf.clone() });
-    Html(render_page(&ctx, body)).into_response()
+    html(render_page(&ctx, body))
 }
 
-async fn edit_page(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>) -> impl IntoResponse {    let u = ctx.user.clone().unwrap();
-    let pool = s.pool.clone();
-    let row = db::blocking(&pool, move |c| db::notes::get(c, id, u.id)).await.unwrap_or(None);
+async fn edit_page(s: &WorkerState, _: (), req: HttpRequest, id: web::types::Path<i64>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let id = id.into_inner();
+    let u = ctx.user.clone().unwrap();
+    let row = s.read(|c| db::notes::get(c, id, u.id)).unwrap_or(None);
     let n = match row {
         Some(n) => n,
-        None => return (StatusCode::NOT_FOUND, "not found").into_response(),
+        None => return text_status(StatusCode::NOT_FOUND, "not found"),
     };
     let body = templates::s(templates::NoteEditT { csrf: ctx.csrf.clone(), id: n.id, title: n.title, body: n.body });
-    Html(render_page(&ctx, body)).into_response()
+    html(render_page(&ctx, body))
 }
 
-async fn update(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>, axum::Form(f): axum::Form<NoteForm>) -> impl IntoResponse {
+async fn update(s: &WorkerState, _: (), req: HttpRequest, id: web::types::Path<i64>, f: web::types::Form<NoteForm>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let id = id.into_inner();
+    let f = f.into_inner();
     let u = ctx.user.unwrap();
     let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let errs = crate::validate::note(&f.title, &f.body);
@@ -179,58 +181,57 @@ async fn update(State(s): State<AppState>, ctx: Ctx, Path(id): Path<i64>, axum::
         let msg = crate::validate::get(&errs, "title");
         let msg = if msg.is_empty() { crate::validate::get(&errs, "body") } else { msg }.to_string();
         if want_json {
-            return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg})).into_response();
+            return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg}));
         }
-        return (StatusCode::BAD_REQUEST, msg).into_response();
+        return text_status(StatusCode::BAD_REQUEST, msg);
     }
     let (title, body) = (f.title.clone(), f.body.clone());
     let pool = s.pool.clone();
     if db::write(&pool, move |c| db::notes::update(c, id, u.id, &title, &body)).await.is_err() {
         if want_json {
-            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note update failed"})).into_response();
+            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note update failed"}));
         }
-        return (StatusCode::INTERNAL_SERVER_ERROR, "note update failed").into_response();
+        return text_status(StatusCode::INTERNAL_SERVER_ERROR, "note update failed");
     }
     if want_json {
-        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "updated": true}})).into_response();
+        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "updated": true}}));
     }
-    let mut h = HeaderMap::new();
-    h.insert(header::LOCATION, "/notes".parse().unwrap());
-    (StatusCode::SEE_OTHER, h, String::new()).into_response()
+    redirect_to(StatusCode::SEE_OTHER, "/notes")
 }
 
-async fn delete(State(s): State<AppState>, ctx: Ctx, axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>, Path(id): Path<i64>) -> impl IntoResponse {
+async fn delete(s: &WorkerState, _: (), req: HttpRequest, q: web::types::Query<HashMap<String, String>>, id: web::types::Path<i64>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let q = q.into_inner();
+    let id = id.into_inner();
     let u = ctx.user.unwrap();
     let is_hx = ctx.headers.contains_key("hx-request");
     let want_json = s.cfg.enable_json_api && wants_json(ctx.query.as_deref(), &ctx.headers);
     let pool = s.pool.clone();
     if db::write(&pool, move |c| db::notes::delete(c, id, u.id)).await.is_err() {
         if want_json {
-            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note delete failed"})).into_response();
+            return json(StatusCode::INTERNAL_SERVER_ERROR, serde_json::json!({"error": "note delete failed"}));
         }
-        return (StatusCode::INTERNAL_SERVER_ERROR, "note delete failed").into_response();
+        return text_status(StatusCode::INTERNAL_SERVER_ERROR, "note delete failed");
     }
     if want_json {
-        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "deleted": true}})).into_response();
+        return json(StatusCode::OK, serde_json::json!({"data": {"id": id, "deleted": true}}));
     }
     if is_hx {
-        return StatusCode::OK.into_response();
+        return text_status(StatusCode::OK, "");
     }
     let back = match q.get("q") {
         Some(qq) if !qq.is_empty() => format!("/notes?q={qq}"),
         _ => "/notes".to_string(),
     };
-    let mut h = HeaderMap::new();
-    h.insert(header::LOCATION, back.parse().unwrap());
-    (StatusCode::SEE_OTHER, h, String::new()).into_response()
+    redirect_to(StatusCode::SEE_OTHER, &back)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::testsupport;
-    use axum::http::StatusCode;
+    use ntex::http::StatusCode;
 
-    #[tokio::test]
+    #[ntex::test]
     async fn notes_ops() {
         let mut t = testsupport::T::login("notes@t.id").await;
         let (s, _, _) = t.post("/notes", "title=groceries&body=buy+coffee").await;
@@ -257,7 +258,7 @@ mod tests {
         // non-HTMX delete from search -> back to the query
         let (s, h, _) = t.post(&format!("/notes/{id}/delete?q=big"), "").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/notes?q=big");
+        assert_eq!(h.get(ntex::http::header::LOCATION).unwrap(), "/notes?q=big");
         // pagination search: 11 notes
         for i in 0..11 {
             let (s, _, _) = t.post("/notes", &format!("title=pageme-{i:02}")).await;
@@ -287,11 +288,11 @@ mod tests {
         assert_eq!(s, StatusCode::NOT_FOUND);
         let (s, _, _) = t.post("/notes/999999", "title=x").await;
         let _ = s;
-        let (s, _) = testsupport::T::anon(&t.state).get("/notes").await;
+        let (s, _) = testsupport::T::anon(&t.state).await.get("/notes").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn new_page_and_modal_trigger() {
         let mut t = testsupport::T::login("notes-new@t.id").await;
         // fallback page: full render with a plain-POST form (no-JS path)
@@ -304,11 +305,11 @@ mod tests {
         let (s, b) = t.get("/notes").await;
         assert!(s == StatusCode::OK && b.contains("/notes/new") && b.contains("role=\"dialog\""), "{b}");
         // anon is bounced to login
-        let (s, _) = testsupport::T::anon(&t.state).get("/notes/new").await;
+        let (s, _) = testsupport::T::anon(&t.state).await.get("/notes/new").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn update_requires_title() {
         let mut t = testsupport::T::login("notes-val@t.id").await;
         let (s, _, _) = t.post("/notes", "title=keep&body=x").await;
@@ -318,7 +319,7 @@ mod tests {
         assert_eq!(s, StatusCode::BAD_REQUEST);
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn delete_branches() {
         let mut t = testsupport::T::login("notes-del@t.id").await;
         // HTMX delete -> 200, row gone
@@ -335,13 +336,13 @@ mod tests {
         let id: i64 = testsupport::q(&t.state, "SELECT id FROM notes WHERE title='plain-gone'").await;
         let (s, h, _) = t.post(&format!("/notes/{id}/delete"), "").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
-        assert_eq!(h.get(axum::http::header::LOCATION).unwrap(), "/notes");
+        assert_eq!(h.get(ntex::http::header::LOCATION).unwrap(), "/notes");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn json_api_mutations() {
         let mut t = testsupport::T::login("jm@t.id").await;
-        t.enable_json_api();
+        t.enable_json_api().await;
         // JSON note create -> 201
         let (s, b) = t.post_json("/notes", "title=n1&body=b").await;
         assert!(s == StatusCode::CREATED && b.contains("n1"), "{s} {b}");
@@ -366,17 +367,16 @@ mod tests {
 #[cfg(test)]
 mod coverage_tests {
     use super::super::testsupport;
-    use axum::http::StatusCode;
+    use ntex::http::StatusCode;
 
     async fn drop_table(t: &testsupport::T, sql: &str) {
         let pool = t.state.pool.clone();
         let sql = sql.to_string();
-        crate::db::blocking(&pool, move |c| c.execute_batch(&sql).map_err(|e| e.to_string()))
-            .await
+        crate::db::write(&pool, move |c| c.execute_batch(&sql)).await
             .unwrap();
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn fallback_search_matches_without_fts_tokens() {
         let mut t = testsupport::T::login("fallback@t.id").await;
         let (s, _, _) = t.post("/notes", "title=wow%21%21%21&body=x").await;
@@ -386,10 +386,10 @@ mod coverage_tests {
         assert!(s == StatusCode::OK && b.contains("wow!!!"), "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn json_create_update_delete_and_all_500s() {
         let mut t = testsupport::T::login("cov-n@t.id").await;
-        t.enable_json_api();
+        t.enable_json_api().await;
         let (s, b) = t.post_json("/notes", "title=n1&body=b").await;
         assert_eq!(s, StatusCode::CREATED);
         assert!(b.contains("n1"), "{b}");

@@ -1,11 +1,7 @@
 use std::sync::LazyLock;
 
-use axum::{
-    extract::Request,
-    http::{HeaderName, HeaderValue, header},
-    middleware::Next,
-    response::Response,
-};
+use ntex::http::header;
+use ntex::http::header::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::assets::hashed;
 
@@ -40,45 +36,40 @@ static MINIMAL_HEADERS: LazyLock<Vec<(HeaderName, HeaderValue)>> = LazyLock::new
     ]
 });
 
+/// Apply the full HTML security stack to a response (in place).
 /// Standard security headers (mirrors fondasi middleware/security.go).
 /// unsafe-eval is REQUIRED for hx-on:* + Alpine (expression compilation).
 /// Cache-Control: all pages using this stack render user-specific content
 /// and CSRF forms, so shared caches must not store them and the browser
 /// must not serve stale copies (a cached form carries a dead CSRF token).
-pub async fn security(req: Request, next: Next) -> Response {
-    let tls = super::https::is_tls(req.headers());
-    let mut resp = next.run(req).await;
-    let h = resp.headers_mut();
+/// `tls`: the request arrived over HTTPS (direct or via X-Forwarded-Proto)
+/// — pin HSTS on the exact host, no includeSubDomains, no preload.
+pub fn apply_full(h: &mut HeaderMap, tls: bool) {
     for (k, v) in FULL_HEADERS.iter() {
-        h.insert(k, v.clone());
+        h.insert(k.clone(), v.clone());
     }
-    // Pin this host to HTTPS once the browser has seen it over TLS.
-    // Exact host only: no includeSubDomains (subdomains under it are
-    // not guaranteed HTTPS) and no preload (reversible via max-age).
-    // Plain-HTTP responses never carry it (browsers would ignore it
-    // anyway), so dev/localhost stays unaffected.
     if tls {
         h.insert(
             HeaderName::from_static("strict-transport-security"),
             HeaderValue::from_static("max-age=31536000"),
         );
     }
-    // Default only: route-specific caching (e.g. immutable static assets)
+    // Default only: route-specific caching (e.g. /public brand assets)
     // wins when already set further down the stack.
-    h.entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("private, no-store"));
-    resp
+    if !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+    }
 }
 
 /// Minimal headers for machine endpoints: no HTML rendered, no forms,
 /// no session — CSP/referrer/permissions would be dead bytes.
-pub async fn security_minimal(req: Request, next: Next) -> Response {
-    let mut resp = next.run(req).await;
-    let h = resp.headers_mut();
+pub fn apply_minimal(h: &mut HeaderMap) {
     for (k, v) in MINIMAL_HEADERS.iter() {
-        h.insert(k, v.clone());
+        h.insert(k.clone(), v.clone());
     }
-    resp
 }
 
 /// CachePublic: `/public/*` brand/feature images (favicons, og-image,
@@ -87,55 +78,87 @@ pub async fn security_minimal(req: Request, next: Next) -> Response {
 /// lets browsers and Cloudflare cache (HIT) with at most a day of
 /// staleness. Handler-set Cache-Control wins when already present
 /// (e.g. no-store on a 404 miss).
-pub async fn cache_public(req: Request, next: Next) -> Response {
-    let mut resp = next.run(req).await;
-    resp.headers_mut()
-        .entry(header::CACHE_CONTROL)
-        .or_insert(HeaderValue::from_static("public, max-age=86400"));
-    resp
+pub fn apply_cache_public(h: &mut HeaderMap) {
+    if !h.contains_key(header::CACHE_CONTROL) {
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=86400"),
+        );
+    }
 }
 
 /// CacheStatic: hashed files (app.<hash>.css) -> immutable for 1 year.
-/// Without a manifest (dev) -> no-store.
-pub async fn cache_static(req: Request, next: Next) -> Response {
-    let immutable = hashed(req.uri().path());
-    let mut resp = next.run(req).await;
-    // or_insert: a handler-set value (e.g. no-store on a 404 miss) always
-    // wins over the URL-hash guess.
-    resp.headers_mut().entry(header::CACHE_CONTROL).or_insert(
-        if immutable { "public, max-age=31536000, immutable" } else { "no-store" }.parse().unwrap(),
-    );
-    resp
+/// Without a manifest (dev) -> no-store. `raw_path` is the captured tail
+/// path (percent-encoded form is fine: the hash check is a suffix match).
+/// Handler-set values (no-store on a 404 miss) always win.
+pub fn apply_cache_static(h: &mut HeaderMap, raw_path: &str) {
+    if h.contains_key(header::CACHE_CONTROL) {
+        return;
+    }
+    let v: HeaderValue = if hashed(raw_path) {
+        HeaderValue::from_static("public, max-age=31536000, immutable")
+    } else {
+        HeaderValue::from_static("no-store")
+    };
+    h.insert(header::CACHE_CONTROL, v);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Router, routing::get};
-    use tower::ServiceExt;
 
-    #[tokio::test]
-    async fn public_brand_assets_are_shared_cached() {
+    #[test]
+    fn public_brand_assets_are_shared_cached() {
         // /public/* filenames carry no content hash, so they get a bounded
         // 1-day max-age (browser + Cloudflare HIT) instead of immutable.
-        async fn ok() -> &'static str {
-            "x"
-        }
-        let app = Router::new().route("/public/icon.png", get(ok)).layer(axum::middleware::from_fn(cache_public));
-        let r = app.oneshot(Request::builder().uri("/public/icon.png").body(axum::body::Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(r.headers()["cache-control"], "public, max-age=86400");
+        let mut h = HeaderMap::new();
+        apply_cache_public(&mut h);
+        assert_eq!(h.get("cache-control").unwrap(), "public, max-age=86400");
+        // Handler-set value (no-store on a miss) always wins.
+        let mut h2 = HeaderMap::new();
+        h2.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        apply_cache_public(&mut h2);
+        assert_eq!(h2.get("cache-control").unwrap(), "no-store");
     }
 
-    #[tokio::test]
-    async fn headers_and_cache() {
-        async fn ok() -> &'static str {
-            "x"
-        }
-        let app = Router::new().route("/s/app.abc12345.css", get(ok)).route("/s/app.css", get(ok)).layer(axum::middleware::from_fn(cache_static)).layer(axum::middleware::from_fn(security));
-        let r = app.clone().oneshot(Request::builder().uri("/s/app.abc12345.css").body(axum::body::Body::empty()).unwrap()).await.unwrap();
-        assert!(r.headers()["content-security-policy"].to_str().unwrap().contains("script-src"));
-        assert_eq!(r.headers()["cache-control"], "public, max-age=31536000, immutable");
-        let r = app.oneshot(Request::builder().uri("/s/app.css").body(axum::body::Body::empty()).unwrap()).await.unwrap();
-        assert_eq!(r.headers()["cache-control"], "no-store");
+    #[test]
+    fn headers_and_cache() {
+        // Full stack carries the CSP and defaults to private,no-store.
+        let mut h = HeaderMap::new();
+        apply_full(&mut h, false);
+        assert!(h.get("content-security-policy").unwrap().to_str().unwrap().contains("script-src"));
+        assert_eq!(h.get("cache-control").unwrap(), "private, no-store");
+        assert!(h.get("strict-transport-security").is_none());
+        // Over TLS: HSTS pinned on the exact host.
+        let mut h = HeaderMap::new();
+        apply_full(&mut h, true);
+        assert_eq!(h.get("strict-transport-security").unwrap(), "max-age=31536000");
+        // Route-specific caching set by the handler wins over the default.
+        let mut h = HeaderMap::new();
+        h.insert(header::CACHE_CONTROL, "public, max-age=86400".parse().unwrap());
+        apply_full(&mut h, false);
+        assert_eq!(h.get("cache-control").unwrap(), "public, max-age=86400");
+
+        // Static cache contract keys off the URL hash alone.
+        let mut h = HeaderMap::new();
+        apply_cache_static(&mut h, "app.abc12345.css");
+        assert_eq!(h.get("cache-control").unwrap(), "public, max-age=31536000, immutable");
+        let mut h = HeaderMap::new();
+        apply_cache_static(&mut h, "app.css");
+        assert_eq!(h.get("cache-control").unwrap(), "no-store");
+        // Handler-set no-store (404 miss) beats the hashed-looking URL.
+        let mut h = HeaderMap::new();
+        h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        apply_cache_static(&mut h, "app.abc12345.css");
+        assert_eq!(h.get("cache-control").unwrap(), "no-store");
+    }
+
+    #[test]
+    fn minimal_has_no_csp() {
+        let mut h = HeaderMap::new();
+        apply_minimal(&mut h);
+        assert!(h.get(header::CONTENT_SECURITY_POLICY).is_none());
+        assert_eq!(h.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(h.get("x-frame-options").unwrap(), "SAMEORIGIN");
     }
 }

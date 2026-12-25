@@ -1,28 +1,28 @@
-use axum::{
-    extract::State,
-    response::{Html, IntoResponse},
-};
+use ntex::web::{self, HttpRequest, HttpResponse};
 
-use super::{AppState, Ctx};
+use super::{Ctx, WorkerState, html};
 use crate::{db, templates};
 
-pub async fn page(State(s): State<AppState>, ctx: Ctx) -> impl IntoResponse {
+pub fn register(cfg: &mut web::ServiceConfig<WorkerState, ()>) {
+    cfg.service(web::resource("/admin").route(web::get().to_with_state(page)));
+}
+
+pub async fn page(s: &WorkerState, _: (), req: HttpRequest) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
     let _u = ctx.user.clone().unwrap();
-    let pool = s.pool.clone();
-    let (users, total, depth) = db::blocking(&pool, move |c| {
+    let (users, total, depth) = s.read(|c| {
         let rows = db::users::list_recent(c, 100)?;
         let total = db::users::count_all(c)?;
         let depth = db::jobs::count(c)?;
         Ok::<_, rusqlite::Error>((rows, total, depth))
     })
-    .await
     .unwrap_or_default();
     let items = users
         .into_iter()
         .map(|x| templates::AdminUser { email: x.email, role: x.role, verified: x.verified })
         .collect();
     let body = templates::s(templates::AdminT { users: items, total_users: total, queue_depth: depth });
-    Html(templates::page(
+    html(templates::page(
         &templates::Ctx {
             title: "admin",
             desc: "Admin overview.",
@@ -34,18 +34,17 @@ pub async fn page(State(s): State<AppState>, ctx: Ctx) -> impl IntoResponse {
         },
         body,
     ))
-    .into_response()
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::testsupport;
-    use axum::http::{StatusCode, header};
+    use ntex::http::{StatusCode, header};
 
-    async fn promote(state: &super::AppState, email: &str) {
+    async fn promote(state: &super::super::Shared, email: &str) {
         let pool = state.pool.clone();
         let email = email.to_string();
-        crate::db::blocking(&pool, move |c| {
+        crate::db::write(&pool, move |c| {
             c.execute("UPDATE users SET role='admin' WHERE email=?", [email])?;
             Ok::<_, rusqlite::Error>(())
         })
@@ -53,7 +52,7 @@ mod tests {
         .unwrap();
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn admin_page_forbidden_then_allowed() {
         let mut t = testsupport::T::login("adm@t.id").await;
         // non-admin: 403
@@ -68,23 +67,23 @@ mod tests {
         assert!(s == StatusCode::OK && b.contains("queue depth") && b.contains("adm@t.id"), "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn admin_requires_login() {
-        let t = testsupport::T::new(true);
-        let (s, h, _) = testsupport::T::anon(&t.state).get_full("/admin").await;
+        let t = testsupport::T::new(true).await;
+        let (s, h, _) = testsupport::T::anon(&t.state).await.get_full("/admin").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert_eq!(h.get(header::LOCATION).unwrap(), "/login?next=/admin");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn remember_me_extends_session() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, _, _) = t.post("/register", "email=rem@t.id&password=password123").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         // verify directly (skip the helper: we need two separate logins)
         let pool = t.state.pool.clone();
         let (raw, hash) = crate::auth::token::new_token();
-        crate::db::blocking(&pool, move |c| {
+        crate::db::write(&pool, move |c| {
             let uid: i64 = c.query_row("SELECT id FROM users WHERE email='rem@t.id'", [], |r| r.get(0))?;
             crate::db::resets::create_verification(c, &hash, uid)?;
             Ok::<_, rusqlite::Error>(())
@@ -105,14 +104,14 @@ mod tests {
         assert!(long - short > 30 * 24 * 3600, "remember adds ~89 days: short={short} long={long}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn login_sets_max_age_from_expiry() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, _, _) = t.post("/register", "email=ma@t.id&password=password123").await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         let pool = t.state.pool.clone();
         let (raw, hash) = crate::auth::token::new_token();
-        crate::db::blocking(&pool, move |c| {
+        crate::db::write(&pool, move |c| {
             let uid: i64 = c.query_row("SELECT id FROM users WHERE email='ma@t.id'", [], |r| r.get(0))?;
             crate::db::resets::create_verification(c, &hash, uid)?;
             Ok::<_, rusqlite::Error>(())
@@ -125,7 +124,6 @@ mod tests {
         assert_eq!(s, StatusCode::SEE_OTHER);
         let set: String = h
             .get_all(header::SET_COOKIE)
-            .iter()
             .map(|v| v.to_str().unwrap().to_string())
             .collect::<Vec<_>>()
             .join("; ");

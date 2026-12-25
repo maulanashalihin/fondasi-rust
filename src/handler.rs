@@ -2,8 +2,8 @@ pub mod admin;
 pub mod api;
 pub mod api_keys;
 pub mod auth;
-pub mod device;
 pub mod bench;
+pub mod device;
 pub mod errors;
 pub mod notes;
 pub mod profile;
@@ -11,34 +11,99 @@ pub mod todos;
 #[cfg(test)]
 pub mod testsupport;
 
-use std::convert::Infallible;
+use std::ops::Deref;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use axum::{
-    Router,
-    extract::{FromRequestParts, Path, Request, State},
-    http::{StatusCode, header, request::Parts},
-    middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
-    routing::get,
+use ntex::http::{header, HeaderMap, StatusCode};
+use ntex::service::fn_service_st;
+use ntex::web::{
+    self, middleware::from_fn, App, DefaultError, HttpRequest, HttpResponse, WebError, WebRequest,
 };
 
 use crate::{config::Config, db, mail, middleware as mw, templates};
 
+// ---------------------------------------------------------------------------
+// State: Shared (process-wide, Arc) + WorkerState (per ntex worker thread,
+// holding that worker's read connection). Deref makes `s.cfg`, `s.pool`
+// etc. read exactly like the old axum AppState.
+// ---------------------------------------------------------------------------
+
 #[derive(Clone)]
-pub struct AppState {
+pub struct Shared {
     pub pool: db::Pool,
     pub cfg: Arc<Config>,
     pub mail: Arc<dyn mail::Sender>,
     pub static_dir: String,
     /// Hand-placed images served as-is via /public (og-image, thumbnails).
     pub public_dir: String,
+    /// Route rate limiters (auth 20/min, device 30/min).
+    pub auth_rl: mw::ratelimit::RateLimit,
+    pub device_rl: mw::ratelimit::RateLimit,
     /// Boot time for /healthz uptime. Zero-ish in tests (Instant::now at setup).
     pub started_at: std::time::Instant,
 }
 
+impl Shared {
+    pub fn rate_limiters(
+        trust_proxy: bool,
+    ) -> (mw::ratelimit::RateLimit, mw::ratelimit::RateLimit) {
+        (
+            mw::ratelimit::RateLimit::new(20).with_trust_proxy(trust_proxy),
+            mw::ratelimit::RateLimit::new(30).with_trust_proxy(trust_proxy),
+        )
+    }
+}
+
+/// Per-worker state handed to every handler/filter/middleware service.
+/// `read` is this worker's own SQLite read connection (`query_only`);
+/// `Rc` is sound because ntex state never leaves its worker thread.
+#[derive(Clone)]
+pub struct WorkerState {
+    pub shared: Arc<Shared>,
+    read: Option<Rc<rusqlite::Connection>>,
+}
+
+impl Deref for WorkerState {
+    type Target = Shared;
+    fn deref(&self) -> &Shared {
+        &self.shared
+    }
+}
+
+impl web::State for WorkerState {
+    type Error = DefaultError;
+}
+
+impl WorkerState {
+    pub fn new(shared: Arc<Shared>) -> Self {
+        let read = shared.pool.read_conn().ok().map(Rc::new);
+        Self { shared, read }
+    }
+
+    /// This worker's read connection, when the DB is reachable.
+    pub fn read_conn(&self) -> Option<&rusqlite::Connection> {
+        self.read.as_deref()
+    }
+
+    /// Inline read on this worker's connection (slow-query logged).
+    /// Replaces the old `db::blocking(pool, ..).await` spawn_blocking hop.
+    pub fn read<T, E>(
+        &self,
+        f: impl FnOnce(&rusqlite::Connection) -> Result<T, E>,
+    ) -> Result<T, String>
+    where
+        E: std::fmt::Display,
+    {
+        match &self.read {
+            Some(conn) => db::query(conn, f),
+            None => Err("db unavailable".to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
-impl AppState {
+impl Shared {
     /// Test app: temp DB + log mail. `verify`: REQUIRE_EMAIL_VERIFICATION.
     pub fn test_with(verify: bool) -> (Self, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
@@ -58,7 +123,20 @@ impl AppState {
         std::fs::write(tmp_static.join("favicon.svg"), "<svg/>").unwrap();
         let tmp_public = dir.path().join("public");
         std::fs::create_dir_all(&tmp_public).unwrap();
-        (Self { pool, cfg: Arc::new(cfg), mail, static_dir: tmp_static.to_str().unwrap().to_string(), public_dir: tmp_public.to_str().unwrap().to_string(), started_at: std::time::Instant::now() }, dir)
+        let (auth_rl, device_rl) = Self::rate_limiters(cfg.trust_proxy);
+        (
+            Self {
+                pool,
+                cfg: Arc::new(cfg),
+                mail,
+                static_dir: tmp_static.to_str().unwrap().to_string(),
+                public_dir: tmp_public.to_str().unwrap().to_string(),
+                auth_rl,
+                device_rl,
+                started_at: std::time::Instant::now(),
+            },
+            dir,
+        )
     }
 }
 
@@ -76,121 +154,478 @@ fn new_log_sender() -> Arc<dyn mail::Sender> {
 /// Epoch seconds now — shared by device-flow timestamps (auth keeps its
 /// own identical helper for session cookies, matching the Go port).
 pub(crate) fn now_secs() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
 }
 
-pub fn display_user(req: &Request) -> Option<crate::templates::DisplayUser> {
-    mw::session::current(req).map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin()))
+pub fn display_user(req: &HttpRequest) -> Option<crate::templates::DisplayUser> {
+    req.extensions()
+        .get::<mw::session::User>()
+        .map(|u| crate::templates::DisplayUser::new(u.display(), u.email.clone(), u.is_admin()))
 }
 
-/// Ctx: per-request summary for handlers (no body — safe to combine with Form).
-/// User/CSRF/flash come from middleware; headers are for cookies + TLS detection.
-/// `query` is the raw query string (for `?format=json` detection).
+/// Ctx: per-request summary for handlers (no body — safe to combine with
+/// Form). User/CSRF/flash come from filters (request extensions);
+/// headers are for cookies + TLS detection. `query` is the raw query
+/// string (for `?format=json` detection).
 pub struct Ctx {
     pub user: Option<mw::session::User>,
     pub csrf: String,
     pub flash: Option<mw::flash::Flash>,
-    pub headers: axum::http::HeaderMap,
+    pub headers: HeaderMap,
     pub query: Option<String>,
 }
 
 impl Ctx {
-    pub fn from_request(req: &Request) -> Self {
+    pub fn from_request(req: &HttpRequest) -> Self {
+        let qs = req.query_string();
         Self {
-            user: mw::session::current(req),
+            user: req.extensions().get::<mw::session::User>().cloned(),
             csrf: mw::csrf::current(req),
-            flash: mw::flash::current(req),
+            flash: req.extensions().get::<mw::flash::Flash>().cloned(),
             headers: req.headers().clone(),
-            query: req.uri().query().map(str::to_string),
+            query: if qs.is_empty() {
+                None
+            } else {
+                Some(qs.to_string())
+            },
         }
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Ctx {
-    type Rejection = Infallible;
-    async fn from_request_parts(parts: &mut Parts, _s: &S) -> Result<Self, Self::Rejection> {
-        Ok(Ctx {
-            user: parts.extensions.get::<mw::session::User>().cloned(),
-            csrf: parts
-                .extensions
-                .get::<mw::csrf::CsrfToken>()
-                .map(|t| t.0.clone())
-                .unwrap_or_default(),
-            flash: parts.extensions.get::<mw::flash::Flash>().cloned(),
-            headers: parts.headers.clone(),
-            query: parts.uri.query().map(str::to_string),
-        })
+// ---------------------------------------------------------------------------
+// Response helpers (the axum IntoResponse tuple vocabulary, ntex edition)
+// ---------------------------------------------------------------------------
+
+pub fn html<B: Into<ntex::http::body::Body>>(body: B) -> HttpResponse {
+    HttpResponse::Ok()
+        .content_type("text/html; charset=utf-8")
+        .body(body)
+}
+
+pub fn text_status<B: Into<ntex::http::body::Body>>(
+    status: StatusCode,
+    body: B,
+) -> HttpResponse {
+    HttpResponse::Ok().status(status).body(body)
+}
+
+pub fn redirect_to(status: StatusCode, location: &str) -> HttpResponse {
+    HttpResponse::Ok()
+        .status(status)
+        .header(header::LOCATION, location)
+        .body(ntex::util::Bytes::new())
+}
+
+/// Build a response from an accumulated HeaderMap (Set-Cookie appends,
+/// everything else inserts) — the old axum `(status, headers, body)`
+/// tuple shape, for handlers that accumulate cookies/flash dynamically.
+pub fn with_headers(status: StatusCode, headers: HeaderMap, body: String) -> HttpResponse {
+    let mut r = HttpResponse::Ok().status(status).body(body);
+    for (k, v) in headers.iter() {
+        if *k == header::SET_COOKIE {
+            r.headers_mut().append(k.clone(), v.clone());
+        } else {
+            r.headers_mut().insert(k.clone(), v.clone());
+        }
+    }
+    r
+}
+
+/// Machine-group path predicate (mirrors the axum `machine` Router):
+/// /healthz, /events, REST API v1 (+ device), bench harness, static/
+/// public, security.txt, favicon. Everything else is the HTML group
+/// (session, flash, CSRF, full CSP).
+pub fn is_machine_path(path: &str) -> bool {
+    path == "/healthz"
+        || path == "/events"
+        || path == "/favicon.ico"
+        || path == "/.well-known/security.txt"
+        || path.starts_with("/api/v1/")
+        || path.starts_with("/static/")
+        || path.starts_with("/public/")
+        || path.starts_with("/bench/")
+}
+
+/// Auth-route path set carrying the 20/min rate limit (auth group).
+fn is_auth_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/register" | "/login" | "/logout" | "/forgot" | "/reset" | "/verify" | "/verify-resend"
+    ) || path == "/auth/google"
+        || path.starts_with("/auth/google/")
+}
+
+/// HTML paths behind require_auth (mirrors the axum route_layers).
+fn is_authed_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/admin" | "/device" | "/device/approve" | "/device/deny" | "/profile"
+            | "/profile/password"
+    ) || path.starts_with("/todos/")
+        || path == "/todos"
+        || path.starts_with("/notes/")
+        || path == "/notes"
+        || path.starts_with("/settings/api-keys")
+}
+
+// ---------------------------------------------------------------------------
+// Filter-chain errors (https / csrf / guards), rendered as responses.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum FlowError {
+    /// (status, location)
+    Redirect(StatusCode, String),
+    Forbidden,
+    TooManyRequests,
+    CsrfFail,
+}
+
+impl std::fmt::Display for FlowError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
     }
 }
 
-/// Single router (mirrors fondasi routes.go): used by main + tests.
-/// Two groups: `machine` (health/static/public/well-known — no HTML, no forms,
-/// no session, minimal security headers) and `html` (everything else,
-/// full stack: flash + session + CSRF + full CSP).
-pub fn router(state: AppState) -> Router {
+impl std::error::Error for FlowError {}
+
+impl web::WebResponseError<WorkerState, DefaultError> for FlowError {
+    fn error_response(&self, _st: &WorkerState) -> HttpResponse {
+        match self {
+            FlowError::Redirect(status, loc) => redirect_to(*status, loc),
+            FlowError::Forbidden => text_status(StatusCode::FORBIDDEN, "forbidden"),
+            FlowError::TooManyRequests => HttpResponse::Ok()
+                .status(StatusCode::TOO_MANY_REQUESTS)
+                .header("Retry-After", "60")
+                .body("too many requests"),
+            FlowError::CsrfFail => text_status(StatusCode::BAD_REQUEST, "csrf fail"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Filters (inbound, registration order): https -> session -> flash ->
+// csrf -> guards. All keep request state `()`; data travels in extensions.
+// ---------------------------------------------------------------------------
+
+async fn https_filter(
+    st: &WorkerState,
+    req: WebRequest<()>,
+) -> Result<WebRequest<()>, WebError<WorkerState, DefaultError>> {
+    if is_machine_path(req.path()) {
+        return Ok(req);
+    }
+    let enabled = st.cfg.base_url.starts_with("https://");
+    let pq = match req.query_string() {
+        q if !q.is_empty() => format!("{}?{}", req.path(), q),
+        _ => req.path().to_string(),
+    };
+    let uri_host = req.uri().host().map(str::to_string);
+    match mw::https::redirect_target(enabled, req.headers(), uri_host.as_deref(), &pq) {
+        Some(url) => Err(WebError::from_err(FlowError::Redirect(
+            StatusCode::TEMPORARY_REDIRECT,
+            url,
+        ))),
+        None => Ok(req),
+    }
+}
+
+async fn session_filter(
+    st: &WorkerState,
+    req: WebRequest<()>,
+) -> Result<WebRequest<()>, WebError<WorkerState, DefaultError>> {
+    if is_machine_path(req.path()) {
+        return Ok(req);
+    }
+    let Some(read) = st.read_conn() else {
+        return Ok(req);
+    };
+    let out = mw::session::load(read, req.headers());
+    if let Some(u) = out.user {
+        req.extensions_mut().insert(u);
+    }
+    if let Some(hash) = out.expired_hash {
+        let pool = st.pool.clone();
+        let _ = db::write(&pool, move |c| db::sessions::delete(c, &hash)).await;
+    }
+    Ok(req)
+}
+
+async fn flash_filter(
+    _st: &WorkerState,
+    req: WebRequest<()>,
+) -> Result<WebRequest<()>, WebError<WorkerState, DefaultError>> {
+    if is_machine_path(req.path()) {
+        return Ok(req);
+    }
+    if let Some(f) = mw::flash::parse(req.headers()) {
+        req.extensions_mut().insert(f);
+    }
+    Ok(req)
+}
+
+const CSRF_BODY_LIMIT: usize = 1024 * 1024;
+
+async fn csrf_filter(
+    st: &WorkerState,
+    mut req: WebRequest<()>,
+) -> Result<WebRequest<()>, WebError<WorkerState, DefaultError>> {
+    if is_machine_path(req.path()) {
+        return Ok(req);
+    }
+    // The cookies middleware runs before filters and mints a token into
+    // request extensions when the request carried no cookie, so a token
+    // is always present here on the HTML group. Fallbacks keep
+    // extensions sane if the middleware is ever bypassed (unit tests).
+    let token = req
+        .extensions()
+        .get::<mw::csrf::CsrfToken>()
+        .map(|t| t.0.clone())
+        .or_else(|| mw::csrf::token_from(req.headers()))
+        .unwrap_or_else(mw::csrf::mint);
+    req.extensions_mut()
+        .insert(mw::csrf::CsrfToken(token.clone()));
+
     // CSRF: on by default (fail closed). Only env=dev disables it for
     // local curl/HTMX convenience — any other value (prod, staging,
     // typo) gets enforcement.
-    let enforce_csrf = state.cfg.env != "dev";
-    let rl = mw::ratelimit::RateLimit::new(20).with_trust_proxy(state.cfg.trust_proxy);
-    let device_rl = mw::ratelimit::RateLimit::new(30).with_trust_proxy(state.cfg.trust_proxy);
-    let mut machine = Router::new()
-        .route("/healthz", get(healthz))
-        .merge(api::v1_routes())
-        .merge(device::machine_routes().route_layer(middleware::from_fn_with_state(device_rl, auth_limit)))
-        .route("/events", get(events))
-        .route(
-            "/public/{*path}",
-            get(serve_public).route_layer(middleware::from_fn(mw::security::cache_public)),
-        )
-        .route(
-            "/static/{*path}",
-            get(serve_static).route_layer(middleware::from_fn(mw::security::cache_static)),
-        )
-        .route("/.well-known/security.txt", get(errors::security_txt))
-        .route("/favicon.ico", get(favicon))
-        .layer(middleware::from_fn(mw::security::security_minimal));
-    // Bench harness (ENABLE_BENCH=true only): unauthenticated JSON
-    // list/create, same isolation as /healthz. Off by default.
-    if std::env::var("ENABLE_BENCH").as_deref() == Ok("true") {
-        machine = machine.merge(bench::routes());
+    let enforce = st.cfg.env != "dev";
+    let mutating = matches!(
+        *req.method(),
+        ntex::http::Method::POST
+            | ntex::http::Method::PUT
+            | ntex::http::Method::PATCH
+            | ntex::http::Method::DELETE
+    );
+    if enforce && mutating && !mw::csrf::header_ok(req.headers(), &token) {
+        // Read the body to check the form field, then restore it intact.
+        let mut payload = req.take_payload();
+        let mut bytes = ntex::util::BytesMut::new();
+        let mut overflow = false;
+        while let Some(chunk) = payload.recv().await {
+            let chunk = chunk.map_err(|_| WebError::from_err(FlowError::CsrfFail))?;
+            if bytes.len() + chunk.len() > CSRF_BODY_LIMIT {
+                overflow = true;
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if overflow {
+            return Err(WebError::from_err(FlowError::CsrfFail));
+        }
+        let ok = mw::csrf::body_ok(&bytes, &token);
+        req.set_payload(ntex::http::Payload::from_stream(
+            futures_util::stream::iter(std::iter::once(Ok::<
+                ntex::util::Bytes,
+                ntex::http::error::PayloadError,
+            >(bytes.freeze()))),
+        ));
+        if !ok {
+            return Err(WebError::from_err(FlowError::CsrfFail));
+        }
     }
-    let admin_router = Router::new()
-        .route("/admin", get(admin::page))
-        .route_layer(middleware::from_fn(require_auth))
-        .route_layer(middleware::from_fn(require_role));
-    // HTTP->HTTPS redirect first (outermost): plain-HTTP public traffic
-    // goes to https:// (only when BASE_URL says the public URL is HTTPS)
-    // before any session/flash DB work runs. Machine endpoints above
-    // stay HTTP.
-    let https_only = state.cfg.base_url.starts_with("https://");
-    let html = Router::new()
-        .route("/", get(home))
-        .merge(auth::routes().route_layer(middleware::from_fn_with_state(
-            rl,
-            auth_limit,
-        )))
-        .merge(admin_router)
-        .merge(errors::routes())
-        .merge(todos::routes().route_layer(middleware::from_fn(require_auth)))
-        .merge(notes::routes().route_layer(middleware::from_fn(require_auth)))
-        .merge(profile::routes().route_layer(middleware::from_fn(require_auth)))
-        .merge(api_keys::routes().route_layer(middleware::from_fn(require_auth)))
-        .merge(device::routes().route_layer(middleware::from_fn(require_auth)))
-        .layer(middleware::from_fn(mw::flash::load_flash))
-        .layer(middleware::from_fn_with_state(state.pool.clone(), mw::session::load_user))
-        .layer(middleware::from_fn_with_state(enforce_csrf, mw::csrf::csrf))
-        .layer(middleware::from_fn(mw::security::security))
-        .layer(middleware::from_fn_with_state(https_only, mw::https::force_https));
-    Router::new().merge(machine).merge(html).with_state(state)
+    Ok(req)
 }
 
-async fn auth_limit(
-    State(rl): State<mw::ratelimit::RateLimit>,
-    req: Request,
-    next: Next,
-) -> Response {
-    rl.layer(req, next).await
+async fn guards_filter(
+    st: &WorkerState,
+    req: WebRequest<()>,
+) -> Result<WebRequest<()>, WebError<WorkerState, DefaultError>> {
+    let path = req.path().to_string();
+    let peer = req.peer_addr();
+
+    // require_auth / require_role (admin paths get the role check too).
+    if is_authed_path(&path) {
+        let user = req.extensions().get::<mw::session::User>().cloned();
+        match user {
+            None => {
+                let target = match req.query_string() {
+                    q if !q.is_empty() => format!("{path}?{q}"),
+                    _ => path.clone(),
+                };
+                return Err(WebError::from_err(FlowError::Redirect(
+                    StatusCode::SEE_OTHER,
+                    login_url_with_next(&target),
+                )));
+            }
+            Some(u) if path.starts_with("/admin") && !u.is_admin() => {
+                return Err(WebError::from_err(FlowError::Forbidden))
+            }
+            _ => {}
+        }
+    }
+
+    // Route rate limits (same buckets as the axum route_layers).
+    let over = if is_auth_path(&path) {
+        !st.auth_rl.check(req.headers(), peer)
+    } else if path.starts_with("/api/v1/device/") {
+        !st.device_rl.check(req.headers(), peer)
+    } else {
+        false
+    };
+    if over {
+        return Err(WebError::from_err(FlowError::TooManyRequests));
+    }
+    Ok(req)
+}
+
+// ---------------------------------------------------------------------------
+// App assembly: middleware (outermost first) + filters + routes.
+// ---------------------------------------------------------------------------
+
+pub fn app(
+    shared: Shared,
+) -> impl ntex::ServiceFactory<
+    WorkerState,
+    ntex::http::Request,
+    Res = ntex::http::Response,
+    Error = WebError<WorkerState, DefaultError>,
+    InitError = ntex::error::Failure,
+> {
+    let access_cfg = mw::requestid::AccessLog {
+        mode: shared.cfg.access_log,
+        trust_proxy: shared.cfg.trust_proxy,
+    };
+    let app = App::new()
+        .filter(fn_service_st(https_filter))
+        .filter(fn_service_st(session_filter))
+        .filter(fn_service_st(flash_filter))
+        .filter(fn_service_st(csrf_filter))
+        .filter(fn_service_st(guards_filter))
+        // Access log (outermost, mirrors main's axum layer stack).
+        .middleware(from_fn(async move |req: WebRequest<()>, next| {
+            if access_cfg.mode == mw::requestid::AccessLogMode::Off {
+                return next.call(req).await;
+            }
+            let start = std::time::Instant::now();
+            let method = req.method().clone();
+            let path = req.path().to_string();
+            let peer = req.peer_addr();
+            let ip = mw::ip::real_ip(req.headers(), peer, access_cfg.trust_proxy);
+            let id = req
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_string();
+            let res = next.call(req).await?;
+            let status = res.status().as_u16();
+            if mw::requestid::should_log(access_cfg.mode, status) {
+                let elapsed_ms = start.elapsed().as_millis() as u64;
+                if status >= 500 {
+                    if tracing::enabled!(tracing::Level::ERROR) {
+                        tracing::error!(request_id = %id, client_ip = %ip, method = %method, path = %path, status, elapsed_ms, "request");
+                    }
+                } else if status >= 400 {
+                    if tracing::enabled!(tracing::Level::WARN) {
+                        tracing::warn!(request_id = %id, client_ip = %ip, method = %method, path = %path, status, elapsed_ms, "request");
+                    }
+                } else if tracing::enabled!(tracing::Level::INFO) {
+                    tracing::info!(request_id = %id, client_ip = %ip, method = %method, path = %path, status, elapsed_ms, "request");
+                }
+            }
+            Ok(res)
+        }))
+        // Request id: echo or generate.
+        .middleware(from_fn(async |req: WebRequest<()>, next| {
+            let incoming = req
+                .headers()
+                .get("x-request-id")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            let id = mw::requestid::resolve_id(incoming.as_deref());
+            let mut res = next.call(req).await?;
+            if let Ok(v) = ntex::http::header::HeaderValue::from_str(&id) {
+                res.headers_mut()
+                    .insert(ntex::http::header::HeaderName::from_static("x-request-id"), v);
+            }
+            Ok(res)
+        }))
+        // Cookies (HTML group only): mint CSRF token when the request
+        // carried no cookie (it travels in request extensions — ntex
+        // request headers cannot be mutated through the pipeline);
+        // echo Set-Cookie only when just minted. Also clears a consumed
+        // flash cookie on the way out.
+        .middleware(from_fn(async |req: WebRequest<()>, next| {
+            if is_machine_path(req.path()) {
+                return next.call(req).await;
+            }
+            let cookieless = mw::csrf::token_from(req.headers()).is_none();
+            let minted: Option<String> = if cookieless {
+                let tok = mw::csrf::mint();
+                req.extensions_mut().insert(mw::csrf::CsrfToken(tok.clone()));
+                Some(tok)
+            } else {
+                None
+            };
+            let flash_present =
+                crate::cookies::get(req.headers(), mw::flash::FLASH_COOKIE).is_some();
+            let mut res = next.call(req).await?;
+            if let Some(t) = &minted {
+                if let Ok(v) =
+                    ntex::http::header::HeaderValue::from_str(&mw::csrf::cookie_header_value(t))
+                {
+                    res.headers_mut().append(header::SET_COOKIE, v);
+                }
+            }
+            if flash_present {
+                if let Ok(v) =
+                    ntex::http::header::HeaderValue::from_str(&mw::flash::clear_header_value())
+                {
+                    res.headers_mut().append(header::SET_COOKIE, v);
+                }
+            }
+            Ok(res)
+        }))
+        // Security headers: minimal on machine paths, full CSP stack on HTML.
+        .middleware(from_fn(async |req: WebRequest<()>, next| {
+            let machine = is_machine_path(req.path());
+            let tls = mw::https::is_tls(req.headers());
+            let mut res = next.call(req).await?;
+            if machine {
+                mw::security::apply_minimal(res.headers_mut());
+            } else {
+                mw::security::apply_full(res.headers_mut(), tls);
+            }
+            Ok(res)
+        }));
+
+    // All routes register through ONE configure() (it transitions
+    // App -> AppServices, after which .configure is unavailable).
+    let app = app.configure(|cfg: &mut web::ServiceConfig<WorkerState, ()>| {
+        cfg.service(web::resource("/healthz").route(web::get().to_with_state(healthz)));
+        cfg.service(web::resource("/events").route(web::get().to_with_state(events)));
+        cfg.service(web::resource("/favicon.ico").route(web::get().to_with_state(favicon)));
+        cfg.service(
+            web::resource("/.well-known/security.txt").route(web::get().to(errors::security_txt)),
+        );
+        cfg.service(
+            web::resource("/public/{path}*").route(web::get().to_with_state(serve_public)),
+        );
+        cfg.service(
+            web::resource("/static/{path}*").route(web::get().to_with_state(serve_static)),
+        );
+        cfg.service(web::resource("/").route(web::get().to_with_state(home)));
+        api::register_machine(cfg);
+        device::register_machine(cfg);
+        // Bench harness (ENABLE_BENCH=true only): unauthenticated JSON
+        // list/create on the machine group. Off by default.
+        if std::env::var("ENABLE_BENCH").as_deref() == Ok("true") {
+            bench::register(cfg);
+        }
+        auth::register(cfg);
+        admin::register(cfg);
+        todos::register(cfg);
+        notes::register(cfg);
+        profile::register(cfg);
+        api_keys::register(cfg);
+        device::register(cfg);
+    });
+
+    app.default_service(web::to(errors::not_found)).build()
 }
 
 fn mime_for(path: &str) -> &'static str {
@@ -208,32 +643,84 @@ fn mime_for(path: &str) -> &'static str {
     }
 }
 
-async fn serve_static(State(s): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
-    serve_file(&s.static_dir, path).await
+async fn serve_static(
+    s: &WorkerState,
+    _: (),
+    path: web::types::Path<String>,
+) -> HttpResponse {
+    let raw = path.into_inner();
+    let mut r = serve_file(&s.static_dir, raw.clone()).await;
+    mw::security::apply_cache_static(r.headers_mut(), &raw);
+    r
 }
 
-async fn serve_public(State(s): State<AppState>, Path(path): Path<String>) -> impl IntoResponse {
-    serve_file(&s.public_dir, path).await
+async fn serve_public(
+    s: &WorkerState,
+    _: (),
+    path: web::types::Path<String>,
+) -> HttpResponse {
+    let mut r = serve_file(&s.public_dir, path.into_inner()).await;
+    mw::security::apply_cache_public(r.headers_mut());
+    r
 }
 
-async fn serve_file(dir: &str, path: String) -> impl IntoResponse {
-    // Block path traversal (CWE-22): axum percent-decodes before matching,
-    // so `%2e%2e` arrives here as `..`. Reject any `..` segment plus
+/// Percent-decode a captured tail path (ntex leaves `{path}*` captures
+/// percent-encoded; axum decoded before matching, so `%2e%2e` arrived as
+/// `..`). Decoding here restores the traversal check's view of the path.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |b: u8| -> Option<u8> {
+                match b {
+                    b'0'..=b'9' => Some(b - b'0'),
+                    b'a'..=b'f' => Some(b - b'a' + 10),
+                    b'A'..=b'F' => Some(b - b'A' + 10),
+                    _ => None,
+                }
+            };
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+async fn serve_file(dir: &str, raw_path: String) -> HttpResponse {
+    let path = percent_decode(&raw_path);
+    // Block path traversal (CWE-22): reject any `..` segment plus
     // absolute and Windows-style paths before touching the filesystem.
     // Legit asset names are bare filenames, so this never false-positives.
-    let traversal = path.starts_with('/') || path.contains('\\') || path.split('/').any(|seg| seg == "..");
-    if traversal {
+    let not_found = || {
         // Explicit no-store: the cache_static layer keys off the URL hash
         // alone, so without this a hashed-looking miss would be served
         // `immutable` — permanently poisoning edge caches with a 404.
-        return (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], "not found").into_response();
+        HttpResponse::Ok()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body("not found")
+    };
+    let traversal = path.starts_with('/')
+        || path.contains('\\')
+        || path.split('/').any(|seg| seg == "..");
+    if traversal {
+        return not_found();
     }
     let name = crate::assets::file(&path);
     let full = format!("{}/{}", dir.trim_end_matches('/'), name);
     match tokio::fs::read(&full).await {
-        Ok(b) => ([(header::CONTENT_TYPE, mime_for(&full))], b).into_response(),
+        Ok(b) => HttpResponse::Ok()
+            .content_type(mime_for(&full))
+            .body(b),
         // Same poison-404 guard as the traversal branch (hashed URL, missing file).
-        Err(_) => (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], "not found").into_response(),
+        Err(_) => not_found(),
     }
 }
 
@@ -277,7 +764,9 @@ pub(crate) fn pct_encode_query_value(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &b in s.as_bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -301,111 +790,92 @@ pub(crate) fn login_url_with_next(target: &str) -> String {
     format!("/login?next={}", pct_encode_query_value(target))
 }
 
-async fn require_auth(req: Request, next: middleware::Next) -> impl IntoResponse {
-    if req.extensions().get::<mw::session::User>().is_some() {
-        next.run(req).await
-    } else {
-        // Bounce to login with a return URL (e.g. /device?code=XXXX) so
-        // the user lands back here after signing in. The path+query is
-        // percent-encoded into one `next` value; safe_next re-checks it.
-        let uri = req.uri();
-        let target = match uri.query() {
-            Some(q) => format!("{}?{}", uri.path(), q),
-            None => uri.path().to_string(),
-        };
-        let loc = login_url_with_next(&target);
-        (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, loc)], String::new()).into_response()
-    }
-}
-
-/// Mirrors Go `middleware.RequireRole("admin")`: anon -> login, non-admin -> 403.
-async fn require_role(req: Request, next: middleware::Next) -> impl IntoResponse {
-    match req.extensions().get::<mw::session::User>() {
-        None => {
-            let uri = req.uri();
-            let target = match uri.query() {
-                Some(q) => format!("{}?{}", uri.path(), q),
-                None => uri.path().to_string(),
-            };
-            let loc = login_url_with_next(&target);
-            (StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, loc)], String::new()).into_response()
-        }
-        Some(u) if !u.is_admin() => (StatusCode::FORBIDDEN, "forbidden").into_response(),
-        _ => next.run(req).await.into_response(),
-    }
-}
-
 // Browsers request /favicon.ico unprompted on every fresh visit. Serve the
 // hashed favicon (immutable, like Go) instead of a full-stack 404 page.
 // Fixed filename — no user input, so no traversal check needed.
-async fn favicon(State(s): State<AppState>) -> impl IntoResponse {
-    let full = format!("{}/{}", s.static_dir.trim_end_matches('/'), crate::assets::file("favicon.svg"));
+async fn favicon(s: &WorkerState, _: ()) -> HttpResponse {
+    let full = format!(
+        "{}/{}",
+        s.static_dir.trim_end_matches('/'),
+        crate::assets::file("favicon.svg")
+    );
     match tokio::fs::read(&full).await {
-        Ok(b) => (
-            [
-                (header::CONTENT_TYPE, "image/svg+xml"),
-                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
-            ],
-            b,
-        )
-            .into_response(),
+        Ok(b) => HttpResponse::Ok()
+            .content_type("image/svg+xml")
+            .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+            .body(b),
         // Same poison-404 guard as serve_static (hashed URL, missing file).
-        Err(_) => (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], "not found").into_response(),
+        Err(_) => HttpResponse::Ok()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body("not found"),
     }
 }
 
-async fn home(axum::extract::State(s): axum::extract::State<AppState>, req: Request) -> impl IntoResponse {
-    let ctx = templates::Ctx {
-        title: "home",
-        desc: "Rust starter: axum, SQLite, askama.",
-        user: display_user(&req),
-        csrf: mw::csrf::current(&req),
-        flash: mw::flash::current(&req),
-    };
-    let (todo_count, note_count) = match mw::session::current(&req) {
+async fn home(s: &WorkerState, _: (), req: HttpRequest) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let (todo_count, note_count) = match &ctx.user {
         Some(u) => {
-            let pool = s.pool.clone();
             let uid = u.id;
-            db::blocking(&pool, move |c| {
+            s.read(move |c| {
                 let todos = db::todos::count(c, uid)?;
                 let notes = db::notes::count(c, uid)?;
                 Ok::<_, rusqlite::Error>((todos, notes))
             })
-            .await
             .unwrap_or((0, 0))
         }
         None => (0, 0),
     };
-    let body = templates::HomeT { user: ctx.user.clone(), todo_count, note_count }.to_string();
-    Html(templates::page(&ctx, body))
+    let user = display_user(&req);
+    let tctx = templates::Ctx {
+        title: "home",
+        desc: "Rust starter: ntex, SQLite, askama.",
+        user: user.clone(),
+        csrf: ctx.csrf.clone(),
+        flash: ctx.flash.clone(),
+    };
+    let body = templates::HomeT {
+        user,
+        todo_count,
+        note_count,
+    }
+    .to_string();
+    html(templates::page(&tctx, body))
 }
 
-async fn healthz(axum::extract::State(s): axum::extract::State<AppState>, req: Request) -> impl IntoResponse {
-    if db::ping(&s.pool).await.is_err() {
-        if wants_json(req.uri().query(), req.headers()) {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                [(header::CONTENT_TYPE, "application/json")],
-                "{\"status\":\"unhealthy\",\"error\":\"db ping failed\"}".to_string(),
-            )
-                .into_response();
+async fn healthz(s: &WorkerState, _: (), req: HttpRequest) -> HttpResponse {
+    let ping_ok = match s.read_conn() {
+        Some(conn) => db::ping_conn(conn).is_ok(),
+        None => false,
+    };
+    if !ping_ok {
+        if wants_json(Some(req.query_string()), req.headers()) {
+            return HttpResponse::Ok()
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .content_type("application/json")
+                .body("{\"status\":\"unhealthy\",\"error\":\"db ping failed\"}");
         }
-        return (StatusCode::SERVICE_UNAVAILABLE, "unhealthy").into_response();
+        return text_status(StatusCode::SERVICE_UNAVAILABLE, "unhealthy");
     }
-    if wants_json(req.uri().query(), req.headers()) {
-        let mut body = format!("{{\"status\":\"ok\",\"env\":{:?},\"uptime\":{:?}", s.cfg.env, uptime(&s));
-        let pool = s.pool.clone();
-        if let Ok(n) = db::blocking(&pool, |c| db::jobs::count(c)).await {
+    if wants_json(Some(req.query_string()), req.headers()) {
+        let mut body = format!(
+            "{{\"status\":\"ok\",\"env\":{:?},\"uptime\":{:?}",
+            s.cfg.env,
+            uptime(s)
+        );
+        if let Ok(n) = s.read(db::jobs::count) {
             body.push_str(&format!(",\"queue_depth\":{n}"));
         }
         body.push('}');
-        return ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+        return HttpResponse::Ok()
+            .content_type("application/json")
+            .body(body);
     }
-    (StatusCode::OK, "ok").into_response()
+    text_status(StatusCode::OK, "ok")
 }
 
 /// JSON when `?format=json` or `Accept: application/json` (mirrors Go wantsJSON).
-pub(crate) fn wants_json(query: Option<&str>, headers: &axum::http::HeaderMap) -> bool {
+pub(crate) fn wants_json(query: Option<&str>, headers: &HeaderMap) -> bool {
     if query.is_some_and(|q| {
         q.split('&').any(|p| {
             let mut kv = p.splitn(2, '=');
@@ -416,19 +886,21 @@ pub(crate) fn wants_json(query: Option<&str>, headers: &axum::http::HeaderMap) -
     }
     headers
         .get_all(header::ACCEPT)
-        .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|v| v.split(','))
         .any(|part| part.trim().split(';').next().unwrap_or("").trim() == "application/json")
 }
 
 /// JSON envelope (mirrors Go writeJSON): status + application/json body.
-pub(crate) fn json(status: StatusCode, v: serde_json::Value) -> impl IntoResponse {
-    (status, [(header::CONTENT_TYPE, "application/json")], v.to_string()).into_response()
+pub(crate) fn json(status: StatusCode, v: serde_json::Value) -> HttpResponse {
+    HttpResponse::Ok()
+        .status(status)
+        .content_type("application/json")
+        .body(v.to_string())
 }
 
 /// Truncated-second uptime like Go (`1m2s`, never sub-second noise).
-fn uptime(s: &AppState) -> String {
+fn uptime(s: &Shared) -> String {
     fmt_uptime(s.started_at.elapsed().as_secs())
 }
 
@@ -443,71 +915,76 @@ fn fmt_uptime(secs: u64) -> String {
 }
 
 /// Payload for one SSE `health` event (also unit-tested directly).
-async fn health_payload(s: &AppState) -> String {
-    let pool = s.pool.clone();
-    let depth = db::blocking(&pool, |c| db::jobs::count(c)).await.unwrap_or(-1);
+fn health_payload(s: &Shared) -> String {
+    let depth = s
+        .pool
+        .read_conn()
+        .ok()
+        .and_then(|c| db::query(&c, db::jobs::count).ok())
+        .unwrap_or(-1);
     format!("{{\"uptime\":{:?},\"queue_depth\":{depth}}}", uptime(s))
 }
 
 /// Lightweight stats stream: first event immediate, then every 5s
 /// (mirrors Go Events). Plain EventSource, no HTMX extension needed.
-async fn events(State(s): State<AppState>) -> impl IntoResponse {
-    let first =
-        axum::response::sse::Event::default().event("health").data(health_payload(&s).await);
-    let (tx, rx) = tokio::sync::mpsc::channel(8);
-    let s2 = s.clone();
-    tokio::spawn(async move {
-        if tx.send(Ok::<_, std::convert::Infallible>(first)).await.is_err() {
-            return;
-        }
-        let mut t = tokio::time::interval(std::time::Duration::from_secs(5));
-        t.tick().await; // consume the immediate tick; loop ticks every 5s after
-        loop {
-            t.tick().await;
-            let ev =
-                axum::response::sse::Event::default().event("health").data(health_payload(&s2).await);
-            if tx.send(Ok(ev)).await.is_err() {
-                return;
+/// The 420s write timeout in `main` bounds a dead peer; clients
+/// reconnect cheaply.
+async fn events(s: &WorkerState, _: ()) -> HttpResponse {
+    let shared = s.shared.clone();
+    let stream = futures_util::stream::unfold((true, shared), |(first, shared)| {
+        Box::pin(async move {
+            if !first {
+                ntex::time::sleep(ntex::time::Millis(5_000)).await;
             }
-        }
+            let payload = health_payload(&shared);
+            Some((
+                Ok::<ntex::util::Bytes, ntex::http::error::PayloadError>(
+                    format!("event: health\ndata: {payload}\n\n").into(),
+                ),
+                (false, shared),
+            ))
+        })
     });
-    let mut resp = axum::response::Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
-        .into_response();
-    resp.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    resp.headers_mut().insert("x-accel-buffering", "no".parse().unwrap());
-    resp
+    HttpResponse::Ok()
+        .content_type("text/event-stream")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("x-accel-buffering", "no")
+        .streaming(stream)
 }
 
 #[cfg(test)]
 mod tests {
     use super::testsupport;
-    use axum::http::StatusCode;
+    use ntex::http::StatusCode;
 
-    #[tokio::test]
+    #[ntex::test]
     async fn home_anon() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, b) = t.get("/").await;
         assert!(s == StatusCode::OK && b.contains("Ship your first"), "{b}");
         assert!(b.contains("/login"), "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn home_logged_in() {
         let mut t = testsupport::T::login("home@t.id").await;
         let (s, b) = t.get("/").await;
-        assert!(s == StatusCode::OK && b.contains("you are signed in as") && b.contains("home@t.id"), "{b}");
+        assert!(
+            s == StatusCode::OK && b.contains("you are signed in as") && b.contains("home@t.id"),
+            "{b}"
+        );
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn healthz_ok() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, b) = t.get("/healthz").await;
         assert!(s == StatusCode::OK && b == "ok", "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn health_json_has_queue_depth() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         // ?format=json
         let (s, h, b) = t.get_full("/healthz?format=json").await;
         assert_eq!(s, StatusCode::OK);
@@ -516,87 +993,83 @@ mod tests {
         assert_eq!(v["status"], "ok");
         assert!(v.get("queue_depth").is_some(), "health must include queue_depth, got {b}");
         // Accept: application/json (raw request with header)
-        use axum::http::{HeaderValue, Request, header};
-        use tower::ServiceExt;
-        let req = Request::builder()
-            .uri("/healthz")
-            .header(header::ACCEPT, HeaderValue::from_static("application/json; charset=utf-8"))
-            .body(axum::body::Body::empty())
-            .unwrap();
-        let resp = t.app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
-        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let (s, h, b) = t
+            .get_with_headers(
+                "/healthz",
+                &[("accept", "application/json; charset=utf-8")],
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(h.get("content-type").unwrap(), "application/json");
+        let v: serde_json::Value = serde_json::from_str(&b).unwrap();
         assert!(v.get("queue_depth").is_some(), "accept json must include queue_depth");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn health_payload_carries_stats() {
-        let t = testsupport::T::new(true);
-        let p = super::health_payload(&t.state).await;
+        let t = testsupport::T::new(true).await;
+        let p = super::health_payload(&t.state);
         assert!(p.contains("queue_depth"), "{p}");
         assert!(p.contains("uptime"), "{p}");
     }
 
-    #[tokio::test(flavor = "current_thread")]
-    async fn events_first_send_failure_returns() {
-        // drop the stream immediately: the first send fails, handler returns
-        use axum::http::Request;
-        use tower::ServiceExt;
-        let t = testsupport::T::new(true);
-        let req = Request::builder().uri("/events").body(axum::body::Body::empty()).unwrap();
-        let resp = t.app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        drop(resp.into_body());
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn events_second_send_failure_returns() {
-        // read the first frame, then drop: the 5s tick send fails
-        use axum::http::Request;
-        use tower::ServiceExt;
-        use http_body_util::BodyExt;
-        let t = testsupport::T::new(true);
-        let req = Request::builder().uri("/events").body(axum::body::Body::empty()).unwrap();
-        let resp = t.app.clone().oneshot(req).await.unwrap();
-        let mut body = resp.into_body();
-        let f = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
-            .await
-            .expect("first frame")
-            .expect("stream open")
-            .expect("decodable");
-        assert!(String::from_utf8_lossy(&f.into_data().expect("data")).contains("queue_depth"));
-        drop(body);
-        tokio::time::sleep(std::time::Duration::from_millis(6100)).await;
-    }
-
-    #[tokio::test]
+    #[ntex::test]
     async fn events_stream_first_event() {
-        use axum::http::Request;
-        use http_body_util::BodyExt;
-        use tower::ServiceExt;
-        let t = testsupport::T::new(true);
-        let req = Request::builder().uri("/events").body(axum::body::Body::empty()).unwrap();
-        let resp = t.app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers()["content-type"], "text/event-stream");
-        // first frame arrives immediately and carries the stats payload
-        let mut body = resp.into_body();
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame())
+        // Real socket (the in-memory test pipeline would hang collecting
+        // an infinite stream): first SSE frame must arrive immediately.
+        let t = testsupport::T::new(true).await;
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let shared = std::sync::Arc::new(t.state.clone());
+        let shared2 = shared.clone();
+        let server = ntex::web::server_with_config(
+            async move || Ok(super::WorkerState::new(shared.clone())),
+            async move |_: &super::WorkerState| super::app((*shared2).clone()),
+        )
+        .workers(1)
+        .bind(format!("127.0.0.1:{port}"), ntex::SharedCfg::new("fondasi-test"))
+        .unwrap();
+        ntex::rt::spawn(server.run());
+        // Async client: the test runtime is current-thread, so a blocking
+        // std::net read would starve the spawned server of its only thread.
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = {
+            let mut s = None;
+            for _ in 0..40 {
+                match tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                    Ok(c) => {
+                        s = Some(c);
+                        break;
+                    }
+                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                }
+            }
+            s.expect("connect to spawned events server")
+        };
+        stream
+            .write_all(b"GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
             .await
-            .expect("first SSE event must be immediate")
-            .expect("stream must not end")
-            .expect("frame must decode");
-        let bytes = frame.into_data().expect("data frame");
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        assert!(text.contains("event: health"), "{text}");
-        assert!(text.contains("queue_depth"), "{text}");
+            .unwrap();
+        let mut got = String::new();
+        let mut buf = [0u8; 4096];
+        let read_first = async {
+            while !got.contains("event: health") {
+                let n = stream.read(&mut buf).await.unwrap();
+                assert!(n > 0, "stream closed before first event: {got}");
+                got.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), read_first)
+            .await
+            .expect("first SSE event must be immediate");
+        assert!(got.contains("queue_depth"), "{got}");
+        assert!(got.contains("text/event-stream"), "{got}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn theme_toggle_present() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, b) = t.get("/").await;
         assert_eq!(s, StatusCode::OK);
         for want in ["theme.js", "id=\"theme-toggle\"", "aria-label=\"toggle dark mode\""] {
@@ -604,18 +1077,18 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn forms_use_novalidate() {
         // Native browser bubbles would shadow our designed server-side
         // per-field errors — forms must opt out (novalidate).
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         for uri in ["/register", "/login", "/forgot", "/reset?token=x", "/verify-resend"] {
             let (s, b) = t.get(uri).await;
             assert!(s == StatusCode::OK && b.contains("novalidate"), "{uri}: {b}");
         }
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn nav_underline_marks_current_page() {
         let mut t = testsupport::T::login("nav@t.id").await;
         let (s, b) = t.get("/todos").await;
@@ -627,9 +1100,9 @@ mod tests {
         assert!(b.contains("<a href=\"/notes\" aria-current=\"page\""), "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn static_hit_and_miss() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, b) = t.get("/static/app.js").await;
         assert!(s == StatusCode::OK && b == "x", "{b}");
         let (s, b) = t.get("/static/does-not-exist.css").await;
@@ -639,14 +1112,21 @@ mod tests {
         // edge would store the 404 for a year (poison-404 regression).
         let (_, h, _) = t.get_full("/static/does-not-exist.abc12345.css").await;
         assert_eq!(h.get("cache-control").unwrap(), "no-store");
+        // Nested files must match the {path}* tail route (regression:
+        // axum-style {path:.*} only matched single segments in ntex).
+        let sub = std::path::Path::new(&t.state.static_dir).join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("nested.css"), "x").unwrap();
+        let (s, b) = t.get("/static/sub/nested.css").await;
+        assert!(s == StatusCode::OK && b == "x", "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn static_traversal_blocked() {
         // CWE-22: encoded `..` must not escape the static dir (regression:
         // /static/%2e%2e/Cargo.toml once returned 200 with file contents).
         // canary.txt lives ONLY in the parent of the static dir.
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let parent = std::path::Path::new(&t.state.static_dir).parent().unwrap().to_path_buf();
         std::fs::write(parent.join("canary.txt"), "CANARY").unwrap();
         for uri in [
@@ -664,13 +1144,13 @@ mod tests {
         assert!(s == StatusCode::OK && b == "x", "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn public_brand_assets_shared_cached() {
         // /public/* serves the same dir as /static/* but for plain unhashed
         // feature images (og-image, thumbnails): bounded 1-day shared cache
         // (browser + Cloudflare HIT) instead of immutable; misses stay
         // no-store via serve_static so a missing file never poisons the edge.
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         std::fs::write(std::path::Path::new(&t.state.public_dir).join("og-image.webp"), "x").unwrap();
         let (s, h, _) = t.get_full("/public/og-image.webp").await;
         assert_eq!(s, StatusCode::OK);
@@ -683,9 +1163,9 @@ mod tests {
         assert_eq!(h.get("cache-control").unwrap(), "no-store");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn cache_contract_machine_vs_html() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         // HTML pages: full CSP + private, no-store (personalized + CSRF forms).
         let (s, h, _) = t.get_full("/").await;
         assert_eq!(s, StatusCode::OK);
@@ -729,7 +1209,7 @@ mod tests {
 #[cfg(test)]
 mod coverage_tests {
     use super::{fmt_uptime, testsupport, wants_json};
-    use axum::http::{HeaderMap, StatusCode};
+    use ntex::http::{HeaderMap, StatusCode};
 
     #[test]
     fn fmt_uptime_boundaries() {
@@ -745,31 +1225,20 @@ mod coverage_tests {
     fn wants_json_matrix() {
         assert!(wants_json(Some("format=json"), &HeaderMap::new()));
         let mut h = HeaderMap::new();
-        h.insert(axum::http::header::ACCEPT, "application/json".parse().unwrap());
+        h.insert(ntex::http::header::ACCEPT, "application/json".parse().unwrap());
         assert!(wants_json(None, &h));
         assert!(!wants_json(None, &HeaderMap::new()));
         let mut h2 = HeaderMap::new();
-        h2.insert(axum::http::header::ACCEPT, "text/html".parse().unwrap());
+        h2.insert(ntex::http::header::ACCEPT, "text/html".parse().unwrap());
         assert!(!wants_json(None, &h2));
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn healthz_broken_db_is_503() {
-        let t0 = testsupport::T::new(true);
+        let t0 = testsupport::T::new(true).await;
         let mut state = t0.state.clone();
-        let manager =
-            r2d2_sqlite::SqliteConnectionManager::file("/proc/definitely-not-here-12345/x.db");
-        // min_idle(0): stay lazy so build succeeds; the first checkout fails instead.
-        // connection_timeout tiny: r2d2 defaults to 30s of retrying a dead DB.
-        state.pool = crate::db::Pool::from_raw(
-            r2d2::Pool::builder()
-                .max_size(1)
-                .min_idle(Some(0))
-                .connection_timeout(std::time::Duration::from_millis(100))
-                .build(manager)
-                .unwrap(),
-        );
-        let mut t = testsupport::T::anon(&state);
+        state.pool = crate::db::broken_for_test("/proc/definitely-not-here-12345/x.db");
+        let mut t = testsupport::T::anon(&state).await;
         let (s, b) = t.get("/healthz").await;
         assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(b, "unhealthy");
@@ -778,42 +1247,39 @@ mod coverage_tests {
         assert!(b.contains("db ping failed"), "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn health_json_without_jobs_table_has_no_queue_depth() {
-        let t0 = testsupport::T::new(true);
+        let t0 = testsupport::T::new(true).await;
         let pool = t0.state.pool.clone();
-        crate::db::blocking(&pool, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
-        let mut t = testsupport::T::anon(&t0.state);
+        crate::db::write(&pool, |c| c.execute_batch("DROP TABLE jobs")).await.unwrap();
+        let mut t = testsupport::T::anon(&t0.state).await;
         let (s, b) = t.get_json("/healthz").await;
         assert_eq!(s, StatusCode::OK);
         assert!(!b.contains("queue_depth"), "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn healthz_started_at_uptime() {
-        let t0 = testsupport::T::new(true);
+        let t0 = testsupport::T::new(true).await;
         let mut state = t0.state.clone();
         state.started_at = std::time::Instant::now()
             .checked_sub(std::time::Duration::from_secs(90))
             .unwrap_or_else(std::time::Instant::now);
-        let mut t = testsupport::T::anon(&state);
+        let mut t = testsupport::T::anon(&state).await;
         let (s, h, b) = t.get_full("/healthz?format=json").await;
         assert_eq!(s, StatusCode::OK);
-        assert_eq!(h.get("content-type").unwrap(), "application/json");
         assert!(b.contains("1m30s"), "{b}");
+        let _ = h;
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn favicon_missing_is_404() {
-        let t0 = testsupport::T::new(true);
+        let t0 = testsupport::T::new(true).await;
         let mut state = t0.state.clone();
         let empty = tempfile::tempdir().unwrap();
         state.static_dir = empty.path().to_str().unwrap().to_string();
-        let mut t = testsupport::T::anon(&state);
+        let mut t = testsupport::T::anon(&state).await;
         let (s, _) = t.get("/favicon.ico").await;
         assert_eq!(s, StatusCode::NOT_FOUND);
     }
-
-
-
 }

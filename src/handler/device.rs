@@ -5,42 +5,38 @@
 
 use std::collections::HashMap;
 
-use axum::{
-    Router,
-    extract::{Form, Query, State},
-    http::{HeaderMap, StatusCode, header},
-    response::{Html, IntoResponse},
-    routing::{get, post},
-};
+use ntex::http::{HeaderMap, StatusCode, header};
+use ntex::web::{self, HttpRequest, HttpResponse};
 use serde::Deserialize;
 
-use super::{AppState, Ctx, now_secs};
+use super::{Ctx, WorkerState, html, now_secs};
 use crate::{auth, db, middleware as mw, templates};
 
 pub const DEVICE_TTL_SECS: i64 = 600;
 pub const POLL_INTERVAL_SECS: i64 = 5;
 
-pub fn machine_routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/v1/device/start", post(start))
-        .route("/api/v1/device/token", post(token_poll))
+pub fn register_machine(cfg: &mut web::ServiceConfig<WorkerState, ()>) {
+    cfg.service(web::resource("/api/v1/device/start").route(web::post().to_with_state(start)));
+    cfg.service(web::resource("/api/v1/device/token").route(web::post().to_with_state(token_poll)));
 }
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/device", get(page))
-        .route("/device/approve", post(approve))
-        .route("/device/deny", post(deny))
+pub fn register(cfg: &mut web::ServiceConfig<WorkerState, ()>) {
+    cfg.service(web::resource("/device").route(web::get().to_with_state(page)));
+    cfg.service(web::resource("/device/approve").route(web::post().to_with_state(approve)));
+    cfg.service(web::resource("/device/deny").route(web::post().to_with_state(deny)));
 }
 
-fn json_err(status: StatusCode, msg: &str) -> impl IntoResponse {
-    let mut h = HeaderMap::new();
-    h.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
-    (status, h, format!("{{\"success\":false,\"error\":\"{msg}\"}}"))
+fn json_err(status: StatusCode, msg: &str) -> HttpResponse {
+    HttpResponse::Ok()
+        .status(status)
+        .content_type("application/json")
+        .body(format!("{{\"success\":false,\"error\":\"{msg}\"}}"))
 }
 
-fn json_ok(v: serde_json::Value) -> impl IntoResponse {
-    ([(header::CONTENT_TYPE, "application/json")], v.to_string())
+fn json_ok(v: serde_json::Value) -> HttpResponse {
+    HttpResponse::Ok()
+        .content_type("application/json")
+        .body(v.to_string())
 }
 
 fn random_hex(bytes: usize) -> String {
@@ -82,12 +78,14 @@ struct StartBody {
 }
 
 async fn start(
-    State(s): State<AppState>,
-    headers: HeaderMap,
-    body: Option<axum::Json<StartBody>>,
-) -> impl IntoResponse {
-    let name = sanitize_name(body.map(|b| b.0.client_name).unwrap_or_default().as_str());
-    let ip = mw::ip::real_ip(&headers, None, s.cfg.trust_proxy);
+    s: &WorkerState,
+    _: (),
+    req: HttpRequest,
+    body: Option<web::types::Json<StartBody>>,
+) -> HttpResponse {
+    let headers: &HeaderMap = req.headers();
+    let name = sanitize_name(body.map(|b| b.into_inner().client_name).unwrap_or_default().as_str());
+    let ip = mw::ip::real_ip(headers, None, s.cfg.trust_proxy);
     let ua: String = headers
         .get(header::USER_AGENT)
         .and_then(|v| v.to_str().ok())
@@ -117,11 +115,10 @@ async fn start(
                 "verification_url": format!("{base}/device?code={user_code}"),
                 "expires_in": DEVICE_TTL_SECS,
                 "interval": POLL_INTERVAL_SECS,
-            }))
-            .into_response();
+            }));
         }
     }
-    json_err(StatusCode::INTERNAL_SERVER_ERROR, "could not start device flow").into_response()
+    json_err(StatusCode::INTERNAL_SERVER_ERROR, "could not start device flow")
 }
 
 #[derive(Deserialize, Default)]
@@ -130,21 +127,21 @@ struct TokenBody {
     device_code: String,
 }
 
-async fn token_poll(State(s): State<AppState>, axum::Json(b): axum::Json<TokenBody>) -> impl IntoResponse {
+async fn token_poll(s: &WorkerState, _: (), body: web::types::Json<TokenBody>) -> HttpResponse {
+    let b = body.into_inner();
     if b.device_code.trim().is_empty() {
-        return json_err(StatusCode::BAD_REQUEST, "invalid device_code").into_response();
+        return json_err(StatusCode::BAD_REQUEST, "invalid device_code");
     }
     let now = now_secs();
     let hash = auth::token::hash_token(b.device_code.trim());
-    let pool = s.pool.clone();
-    let row = db::blocking(&pool, move |c| db::device::by_hash(c, &hash)).await.unwrap_or(None);
+    let row = s.read(|c| db::device::by_hash(c, &hash)).unwrap_or(None);
     let Some(d) = row else {
-        return json_err(StatusCode::BAD_REQUEST, "expired_token").into_response();
+        return json_err(StatusCode::BAD_REQUEST, "expired_token");
     };
     if now > d.expires_at {
         let pool = s.pool.clone();
         let _ = db::write(&pool, move |c| db::device::purge_expired(c, now)).await;
-        return json_err(StatusCode::BAD_REQUEST, "expired_token").into_response();
+        return json_err(StatusCode::BAD_REQUEST, "expired_token");
     }
     match d.status.as_str() {
         "pending" => {
@@ -153,16 +150,16 @@ async fn token_poll(State(s): State<AppState>, axum::Json(b): axum::Json<TokenBo
             let id = d.id;
             let _ = db::write(&pool, move |c| db::device::mark_polled(c, id, now)).await;
             if slow {
-                json_err(StatusCode::TOO_MANY_REQUESTS, "slow_down").into_response()
+                json_err(StatusCode::TOO_MANY_REQUESTS, "slow_down")
             } else {
-                json_err(StatusCode::PRECONDITION_REQUIRED, "authorization_pending").into_response()
+                json_err(StatusCode::PRECONDITION_REQUIRED, "authorization_pending")
             }
         }
         "denied" => {
             let pool = s.pool.clone();
             let id = d.id;
             let _ = db::write(&pool, move |c| db::device::delete(c, id)).await;
-            json_err(StatusCode::BAD_REQUEST, "access_denied").into_response()
+            json_err(StatusCode::BAD_REQUEST, "access_denied")
         }
         "approved" => {
             let pool = s.pool.clone();
@@ -174,11 +171,11 @@ async fn token_poll(State(s): State<AppState>, axum::Json(b): axum::Json<TokenBo
                     "api_key": raw,
                     "token_type": "Bearer",
                 }))
-                .into_response(),
-                None => json_err(StatusCode::BAD_REQUEST, "expired_token").into_response(),
+                ,
+                None => json_err(StatusCode::BAD_REQUEST, "expired_token"),
             }
         }
-        _ => json_err(StatusCode::BAD_REQUEST, "expired_token").into_response(),
+        _ => json_err(StatusCode::BAD_REQUEST, "expired_token"),
     }
 }
 
@@ -190,7 +187,7 @@ struct CodeForm {
     user_code: String,
 }
 
-fn render_device(ctx: &Ctx, state: &str, row: Option<&db::device::DeviceRow>, code: &str) -> impl IntoResponse {
+fn render_device(ctx: &Ctx, state: &str, row: Option<&db::device::DeviceRow>, code: &str) -> HttpResponse {
     let now = now_secs();
     let (client_name, client_ip, user_agent, requested_ago, expires_in_min) = match row {
         Some(d) => {
@@ -222,7 +219,7 @@ fn render_device(ctx: &Ctx, state: &str, row: Option<&db::device::DeviceRow>, co
         expires_in_min,
         csrf: ctx.csrf.clone(),
     });
-    Html(templates::page(
+    html(templates::page(
         &templates::Ctx {
             title: "device",
             desc: "Approve a device sign-in for your agent or CLI.",
@@ -232,7 +229,6 @@ fn render_device(ctx: &Ctx, state: &str, row: Option<&db::device::DeviceRow>, co
         },
         body,
     ))
-    .into_response()
 }
 
 fn state_for(d: &db::device::DeviceRow, now: i64) -> &'static str {
@@ -248,32 +244,35 @@ fn state_for(d: &db::device::DeviceRow, now: i64) -> &'static str {
     }
 }
 
-async fn lookup(s: &AppState, code: &str) -> Option<db::device::DeviceRow> {
-    let pool = s.pool.clone();
+fn lookup(s: &WorkerState, code: &str) -> Option<db::device::DeviceRow> {
     let code = code.to_string();
-    db::blocking(&pool, move |c| db::device::by_user_code(c, &code)).await.unwrap_or(None)
+    s.read(|c| db::device::by_user_code(c, &code)).unwrap_or(None)
 }
 
-async fn page(State(s): State<AppState>, ctx: Ctx, Query(q): Query<HashMap<String, String>>) -> impl IntoResponse {
+async fn page(s: &WorkerState, _: (), req: HttpRequest, q: web::types::Query<HashMap<String, String>>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let q = q.into_inner();
     let code = normalize_user_code(q.get("code").map(String::as_str).unwrap_or(""));
-    let row = lookup(&s, &code).await;
+    let row = lookup(s, &code);
     let state = row.as_ref().map(|d| state_for(d, now_secs())).unwrap_or("invalid");
-    render_device(&ctx, state, row.as_ref(), &code).into_response()
+    render_device(&ctx, state, row.as_ref(), &code)
 }
 
-async fn approve(State(s): State<AppState>, ctx: Ctx, Form(f): Form<CodeForm>) -> impl IntoResponse {
+async fn approve(s: &WorkerState, _: (), req: HttpRequest, f: web::types::Form<CodeForm>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let f = f.into_inner();
     let code = normalize_user_code(&f.user_code);
     let Some(uid) = ctx.user.as_ref().map(|u| u.id) else {
-        return (StatusCode::SEE_OTHER, [(header::LOCATION, "/login")], String::new()).into_response();
+        return super::redirect_to(StatusCode::SEE_OTHER, "/login");
     };
     let now = now_secs();
-    let row = lookup(&s, &code).await;
+    let row = lookup(s, &code);
     let Some(d) = row.clone() else {
-        return render_device(&ctx, "invalid", None, &code).into_response();
+        return render_device(&ctx, "invalid", None, &code);
     };
     if state_for(&d, now) != "pending" {
         let st = state_for(&d, now);
-        return render_device(&ctx, st, row.as_ref(), &code).into_response();
+        return render_device(&ctx, st, row.as_ref(), &code);
     }
     // Mint the token and park the raw key for one poll, in one transaction:
     // either both land or neither does.
@@ -283,7 +282,7 @@ async fn approve(State(s): State<AppState>, ctx: Ctx, Form(f): Form<CodeForm>) -
     let (did, name) = (d.id, d.client_name.clone());
     let pool = s.pool.clone();
     let made = db::write(&pool, move |c| {
-        let tx = c.transaction()?;
+        let tx = c.savepoint()?;
         db::tokens::create(&tx, uid, &name, &hash, &suffix)?;
         if !db::device::approve(&tx, did, uid, &raw, now)? {
             return Err(rusqlite::Error::InvalidQuery);
@@ -293,15 +292,17 @@ async fn approve(State(s): State<AppState>, ctx: Ctx, Form(f): Form<CodeForm>) -
     })
     .await;
     if made.is_err() {
-        return render_device(&ctx, "invalid", row.as_ref(), &code).into_response();
+        return render_device(&ctx, "invalid", row.as_ref(), &code);
     }
-    let row = lookup(&s, &code).await;
-    render_device(&ctx, "approved", row.as_ref(), &code).into_response()
+    let row = lookup(s, &code);
+    render_device(&ctx, "approved", row.as_ref(), &code)
 }
 
-async fn deny(State(s): State<AppState>, ctx: Ctx, Form(f): Form<CodeForm>) -> impl IntoResponse {
+async fn deny(s: &WorkerState, _: (), req: HttpRequest, f: web::types::Form<CodeForm>) -> HttpResponse {
+    let ctx = Ctx::from_request(&req);
+    let f = f.into_inner();
     let code = normalize_user_code(&f.user_code);
-    let row = lookup(&s, &code).await;
+    let row = lookup(s, &code);
     if let Some(d) = &row {
         if state_for(d, now_secs()) == "pending" {
             let pool = s.pool.clone();
@@ -309,29 +310,19 @@ async fn deny(State(s): State<AppState>, ctx: Ctx, Form(f): Form<CodeForm>) -> i
             let _ = db::write(&pool, move |c| db::device::deny(c, id)).await;
         }
     }
-    let row = lookup(&s, &code).await;
+    let row = lookup(s, &code);
     let state = row.as_ref().map(|d| state_for(d, now_secs())).unwrap_or("invalid");
-    render_device(&ctx, state, row.as_ref(), &code).into_response()
+    render_device(&ctx, state, row.as_ref(), &code)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::testsupport;
-    use axum::http::StatusCode;
+    use ntex::http::StatusCode;
 
     async fn call(t: &mut testsupport::T, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, String) {
-        use axum::body::Body;
-        use tower::ServiceExt;
-        let req = axum::http::Request::builder()
-            .uri(uri)
-            .method(method)
-            .header(axum::http::header::CONTENT_TYPE, "application/json")
-            .body(Body::from(body.unwrap_or("").to_string()))
-            .unwrap();
-        let resp = t.app.clone().oneshot(req).await.unwrap();
-        let status = resp.status();
-        let bytes = axum::body::to_bytes(resp.into_body(), 512 * 1024).await.unwrap();
-        (status, String::from_utf8_lossy(&bytes).into_owned())
+        let (s, _, b) = t.json_req(method, uri, body.unwrap_or(""), &[]).await;
+        (s, b)
     }
 
     /// Register + verify + login on the SAME state (T::login owns a fresh
@@ -363,9 +354,9 @@ mod tests {
         )
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn device_flow_happy_path() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, b) = call(&mut t, "POST", "/api/v1/device/start", Some("{\"client_name\":\"OpenCode test\"}")).await;
         assert_eq!(s, StatusCode::OK, "{b}");
         let (device_code, verify_url) = code_of(&b);
@@ -378,7 +369,7 @@ mod tests {
         let (s, b) = call(&mut t, "POST", "/api/v1/device/token", Some(&body)).await;
         assert!(s == StatusCode::TOO_MANY_REQUESTS && b.contains("slow_down"), "{s} {b}");
         // Approval requires login (and bounces back with a return URL).
-        let mut anon = testsupport::T::anon(&t.state);
+        let mut anon = testsupport::T::anon(&t.state).await;
         let (s, h, _) = anon.post("/device/approve", &format!("user_code={user_code}")).await;
         assert_eq!(s, StatusCode::SEE_OTHER);
         assert!(h.get("location").unwrap().to_str().unwrap().starts_with("/login?next="), "{h:?}");
@@ -397,26 +388,24 @@ mod tests {
         let (s, b) = call(&mut t, "POST", "/api/v1/device/token", Some(&body)).await;
         assert!(s == StatusCode::BAD_REQUEST && b.contains("expired_token"), "{s} {b}");
         {
-            use axum::body::Body;
-            use tower::ServiceExt;
-            let req = axum::http::Request::builder()
-                .uri("/api/v1/todos")
-                .method("POST")
-                .header(axum::http::header::AUTHORIZATION, format!("Bearer {key}"))
-                .header(axum::http::header::CONTENT_TYPE, "application/json")
-                .body(Body::from("{\"title\":\"From device flow\"}"))
-                .unwrap();
-            let resp = t.app.clone().oneshot(req).await.unwrap();
-            assert_eq!(resp.status(), StatusCode::CREATED);
+            let (s, _, _) = t
+                .json_req(
+                    "POST",
+                    "/api/v1/todos",
+                    "{\"title\":\"From device flow\"}",
+                    &[("authorization", format!("Bearer {key}"))],
+                )
+                .await;
+            assert_eq!(s, StatusCode::CREATED);
         }
         // The minted token is listed (named) on the API keys page.
         let (s, b) = t.get("/settings/api-keys").await;
         assert!(s == StatusCode::OK && b.contains("OpenCode test"), "{b}");
     }
 
-    #[tokio::test]
+    #[ntex::test]
     async fn device_deny_and_expiry() {
-        let mut t = testsupport::T::new(true);
+        let mut t = testsupport::T::new(true).await;
         let (s, b) = call(&mut t, "POST", "/api/v1/device/start", Some("{\"client_name\":\"Deny Me\"}")).await;
         assert_eq!(s, StatusCode::OK, "{b}");
         let (device_code, verify_url) = code_of(&b);

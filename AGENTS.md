@@ -4,7 +4,7 @@ Guidelines for AI coding agents working on this repository.
 
 ## Stack
 
-- **Rust 1.85** — axum 0.8 router, rusqlite (bundled, no system libs) + r2d2 pool (10).
+- **Rust 1.85** — ntex router (tokio backend, single-thread workers), rusqlite (bundled, no system libs): one inline read connection per worker + one writer thread with group commit (no pool, no spawn_blocking per query).
 - **askama + HTMX + Alpine.js** — type-checked server templates, hypermedia partials, tiny client interactivity.
 - **rusqlite_migration** — migrations in `migrations/` (`00001_users.sql` style, one table per file, `M::up(include_str!(...))` per file in `src/db.rs`), embedded in the binary (no codegen, no `make gen` step).
 - **argon2** (RustCrypto PHC `$argon2id$v=19$m=65536,t=3,p=1` — keep these params, hashes must stay verifiable); DB sessions + HttpOnly cookies.
@@ -13,11 +13,10 @@ Guidelines for AI coding agents working on this repository.
 ## Layout
 
 ```
-src/main.rs        # entry: load config → validate → migrate → purge → serve + graceful shutdown
-src/serve.rs       # accept loop mirroring axum::serve + idle reap deadline (NOT a lifetime cap: activity extends it; LONG_ROUTE_PREFIXES routes — `/events`, `/api/ai/` — get LONG_ROUTE_GRACE) + graceful drain
+src/main.rs        # entry: load config → validate → migrate → purge → serve via ntex (HttpServiceConfig: 120s idle-keepalive reap + 420s write timeout — replaces the old custom serve.rs accept loop) + graceful drain
 src/invariants.rs  # cfg(test) only: property tests encoding production-regression invariants (safe_next, binary heuristic, Unicode-expansion safety) — deterministic, no new deps; add new invariants HERE when a bug class is fixed
 src/config.rs      # env config (PORT, DB_PATH, BASE_URL, EMAIL_*, TRUST_PROXY, ACCESS_LOG, LOG_LEVEL, SLOW_QUERY_MS) + Problems()/format_problems() table on boot fail
-src/db.rs          # open + migrate + blocking() (reads) / write() (writes, single-writer thread) helpers (slow-query warn past threshold); Pool type (auto-sized to CPU, DB_POOL_SIZE overrides); REGISTERED list (drift-catch: every migrations/*.sql must be registered)
+src/db.rs          # open + migrate + query() (inline reads on the per-worker connection) / write() (writes via the single writer thread, group commit) helpers (slow-query warn past threshold); Pool = shared handle (path + writer channel; read-conn count = ntex workers, DB_POOL_SIZE overrides); REGISTERED list (drift-catch: every migrations/*.sql must be registered)
 src/db/<domain>.rs # users, sessions, resets, verifications, todos, notes (LIKE + FTS5), jobs, purge, tokens (named API tokens), device (RFC 8628 codes) — hand-written, ONE typed fn per query + test (dulak pattern, no codegen)
 src/jobs.rs        # async mail queue: enqueue_mail + send_mail (async w/ sync fallback) + run_once/poison-drop + Start poller
 src/auth/          # argon2 hash/verify, session + reset tokens (LOGIN_TTL 24h, REMEMBER_TTL 90d)
@@ -26,7 +25,7 @@ src/mail.rs        # drivers: log | smtp | resend | cloudflare
 src/validate.rs    # form shape: Errors map, Required/IsEmail/MinLen/MaxLen + Register/LoginFormat/PasswordChange/Todo/Note
 src/assets.rs      # prod hash manifest (path/file/hashed), plain fallback in dev
 src/templates.rs   # Ctx + askama template structs (one per page/partial)
-src/middleware/    # flash, session, csrf, security, ratelimit, requestid, recover + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true) + https (force_https 307 redirect + HSTS, only when BASE_URL is https)
+src/middleware/    # flash, session, csrf, security, ratelimit, requestid + ip (real_ip: CF-Connecting-IP > XFF > peer, only when TRUST_PROXY=true) + https (force_https 307 redirect + HSTS, only when BASE_URL is https)
 src/handler/       # one file per domain: auth, todos, notes, admin (role-gated), errors, api (REST v1 todos/notes, Bearer), device (device-flow machine endpoints + /device approval page), api_keys (settings page) (+ testsupport for tests)
 migrations/        # rusqlite_migration: 00001_name.sql, one table per file, one M::up entry per file in src/db.rs
 web/assets/       # ALL hand sources, edited: input.css + app.js (entry, always bundled) + *.ts/*.tsx (each becomes web/static/<stem>.js) + theme.js (sync pre-paint, never bundled) + favicon.svg (hashed by build.rs) + package.json (npm deps, optional) + vendor/ (single-file libs, relative import)
@@ -75,8 +74,8 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 - New pages build `templates::Ctx { title, desc, user, csrf, flash }` and render with `templates::page(&ctx, body)`; handlers get all of it from the `Ctx` extractor (`user`/`csrf`/`flash` + headers for cookies and TLS detection).
 - Validation lives in `src/validate.rs` (`Errors` map + `Required`/`IsEmail`/`MinLen`/`MaxLen` + `Register`/`LoginFormat`/`PasswordChange`/`Todo`/`Note`). Handlers validate shape first, then DB. Auth pages use per-field errors (`email_err`/`password_err` + `top`) so input is preserved and errors show inline with `aria-invalid` + `role=alert`. HTMX failures return 200 + `@ErrorFragment`-style fragment (`ErrorFragmentT`), never a bare 4xx (htmx ignores 4xx silently). With `ENABLE_JSON_API` + `Accept: application/json`, mutations return JSON (`422 {"error"}` on validation).
 - Read-once messages: `mw::flash::set_flash(&mut headers, "success"|"error"|"info", msg)` BEFORE redirect; rendered automatically by the flash block in layout. Never pass messages via query params.
-- Never call rusqlite directly on an async worker (it stalls the reactor) — reads go through `db::blocking(&pool, |c| ...)`, WRITES through `db::write(&pool, |c| ...)` (single writer thread; same signature, one-word change). Writes through `blocking` still work (busy_timeout keeps them correct) but contend under load — route every INSERT/UPDATE/DELETE via `write`.
-- Router has two groups (`handler::router()`): `machine` (`/healthz`, `/static`, `/public`, `/.well-known/*`, `/api/v1/*` — no HTML, minimal security headers, NO flash/session/CSRF) vs `html` (everything else, full stack). New HTML pages go in `html`; only add to `machine` what renders no HTML and needs no session. `/static` serves `web/static/` (hashed JS/CSS, immutable 1 year); `/public` serves `web/public/` (plain images — bounded 1-day shared cache, browser + Cloudflare HIT). API v1 lives in machine: Bearer `fondasi_…` named tokens only (no cookie/CSRF), owner-scoped 404s, JSON+multipart+urlencoded writes through one field-map + the same `validate::*` the HTML forms use; device start/poll are additionally IP-rate-limited (30/min).
+- Reads run INLINE on the handler's per-worker connection (`s.read(|c| ...)` / `db::query`) — ntex workers are single-threaded, so the connection never hops threads; statements are cached by rusqlite. WRITES go through `db::write(&pool, |c| ...)` (single writer thread, group commit; closures must use `savepoint()`, never `transaction()`). Never call rusqlite on a connection from another worker/thread.
+- Two route groups (split by `handler::is_machine_path` in the filters): `machine` (`/healthz`, `/events`, `/static`, `/public`, `/.well-known/*`, `/api/v1/*`, bench — no HTML, minimal security headers, NO flash/session/CSRF) vs `html` (everything else, full stack). New HTML pages are HTML by default; only add a path to `is_machine_path` what renders no HTML and needs no session. `/static` serves `web/static/` (hashed JS/CSS, immutable 1 year); `/public` serves `web/public/` (plain images — bounded 1-day shared cache, browser + Cloudflare HIT). API v1 lives in machine: Bearer `fondasi_…` named tokens only (no cookie/CSRF), owner-scoped 404s, JSON+multipart+urlencoded writes through one field-map + the same `validate::*` the HTML forms use; device start/poll are additionally IP-rate-limited (30/min).
 
 ## HTMX vs Alpine (decision rule)
 
@@ -95,26 +94,26 @@ justfile           # thin wrapper: just <cmd> -> cargo run -p fondasi-dev -- <cm
 ## Testing
 
 - `cargo test --workspace` must be green + `cargo clippy --workspace --all-targets --tests -- -D warnings` clean before finishing.
-- Harness is `handler::testsupport::T`: `T::login(email)` = register→verify→login with automatic cookie jar; `get`/`post`/`hx_post` helpers; `T::anon(&state)` for logged-out cases; `q(&state, sql)` for scalar DB assertions.
+- Harness is `handler::testsupport::T` (async: `T::new`/`T::anon` are `.await`ed): `T::login(email)` = register→verify→login with automatic cookie jar; `get`/`post`/`hx_post` helpers; `T::anon(&state)` for logged-out cases; `q(&state, sql)` for scalar DB assertions.
 - Tests run in dev mode (CSRF not enforced, so `post()` needs no token). Prod CSRF is tested by swapping `state.cfg` to `env="prod"` + a non-`log` email driver, rebuilding the router, and expecting 400 (see `prod_csrf` in `handler/auth.rs`).
-- Test DB = temp file per test (`test_pool` / `AppState::test_with`), NEVER `:memory:` (each pool connection = a different DB). Static dir is also temp (`AppState.static_dir`).
+- Test DB = temp file per test (`db::testutil::test_pool` / `Shared::test_with`), NEVER `:memory:` (each connection = a different DB). Static dir is also temp (`Shared.static_dir`).
 - Cross-cutting invariants (open-redirect, binary heuristic thresholds, Unicode-expansion safety, next-encoding roundtrip) live in `src/invariants.rs` as dependency-free property tests — when you fix a bug class in production code, encode its invariant there next to the fix.
 - NEVER index/slice a string using offsets taken from a TRANSFORMED copy of it. `to_lowercase()` can EXPAND characters (`İ` → i + combining dot, 2 bytes become 3), shifting every later byte index — applying such an index to the original panics (production slugpost-rust, Dec 2026). For case-insensitive search prefer `to_ascii_lowercase()` (byte-length preserving) or push folded chars into a fresh string as `fts_query` does; transforms used only for whole-string equality/display are fine.
-- `handler::router()` is shared by main and tests — new routes/middleware are automatically covered, no drift possible.
+- `handler::app()` is shared by main and tests — new routes/middleware are automatically covered, no drift possible.
 - `cargo test --workspace` stays green; new features MUST add tests following the `T` pattern (register → act → assert DB + response, see `todos_ops`/`notes_ops`).
 
 ## Adding a feature (example: Posts)
 
 Same 6 steps every time. Example: CRUD posts.
 
-1. **DB**: `migrations/00007_posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL). DB functions take `&Connection` and stay path-agnostic (no `prepare_cached` — the pool serves concurrent readers, and shared-cache bookkeeping loses to allocator contention there); only the single writer thread uses cached statements via `db::exec_cached`. Fast-forward only: no `down` — rollback = restore the SQLite file + redeploy the previous binary. NEVER edit a shipped migration (`00001_users.sql` is immutable once deployed) — always add a new `0000N_name.sql`, e.g. adding a column:
+1. **DB**: `migrations/00007_posts.sql` + one `M::up(include_str!(...))` entry in `src/db.rs` (`Migrations::new`), then typed functions in `src/db/posts.rs` + unit tests in the same file (dulak pattern — one function per query, raw SQL). DB functions take `&Connection` and stay path-agnostic; rusqlite's per-connection statement cache does the reuse (per-worker reads and the writer thread each own their connection), with `db::exec_cached` available for fixed-SQL hot spots. Fast-forward only: no `down` — rollback = restore the SQLite file + redeploy the previous binary. NEVER edit a shipped migration (`00001_users.sql` is immutable once deployed) — always add a new `0000N_name.sql`, e.g. adding a column:
    ```sql
    -- migrations/00007_todo_due_date.sql
    ALTER TABLE todos ADD COLUMN due_date TEXT NOT NULL DEFAULT '';
    ```
    then append `M::up(include_str!("../migrations/00007_todo_due_date.sql"))` to `Migrations::new` in `src/db.rs`. SQLite `ALTER TABLE` is limited (no DROP COLUMN on old versions, no IF NOT EXISTS for ADD COLUMN) — one statement per file keeps failures obvious.
-2. **Handlers**: `src/handler/posts.rs` — handler fns ONLY (take `State<AppState>` + `Ctx`; reads via `db::blocking`, writes via `db::write`), no route registration.
-3. **Routes**: merge ~5 lines inline in `handler::router()` (the single registry — never create per-file registration, never register elsewhere). One URL namespace per file; wrap private pages with the `require_auth` layer.
+2. **Handlers**: `src/handler/posts.rs` — handler fns ONLY (take `&WorkerState` + `HttpRequest`, build `Ctx::from_request(&req)`; reads via `s.read`, writes via `db::write`), no route registration.
+3. **Routes**: add a `register(cfg)` in the handler file, called from `handler::app()` (the single registry — never register elsewhere). One URL namespace per file; private pages are gated by the `is_authed_path` guard filter in `handler.rs`.
 4. **Templates**: `templates/posts.html` (+ `templates/posts_list.html` partial for HTMX swaps). New pages use `templates::Ctx` + `page()`; every POST form gets the hidden `csrf_token` input.
 5. **Tests**: `src/handler/` test using `testsupport::T` (`T::login` → act → assert DB + response, see `todos_ops`).
 6. **Verify**: `cargo clippy --workspace --all-targets --tests -- -D warnings`, `cargo test --workspace`, manual check on dev server (auto-reloads — just wait 2-3s and refresh). Performance changes get A/B'd with the bench harness first: boot release with `ENABLE_BENCH=true`, seed user id 1, `wrk` read + write on `/bench/notes` (see `src/handler/bench.rs` header) — numbers before/after, no guessing.

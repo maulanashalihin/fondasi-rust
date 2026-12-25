@@ -1,7 +1,8 @@
 //! Benchmark harness (ENABLE_BENCH=true). Regression tool for the app's own
 //! HTTP+DB stack: best-raw-sqlite benchmarks the raw drivers, this measures
-//! what the app actually serves (middleware, validation, JSON, pool + writer
-//! thread). Use it to A/B performance changes before committing them.
+//! what the app actually serves (middleware, validation, JSON, per-worker
+//! reads + writer thread). Use it to A/B performance changes before
+//! committing them.
 //!
 //! Off by default. Enable locally, then hit it with wrk:
 //!
@@ -20,39 +21,34 @@
 //! ```
 //!
 //! Seed a user first (id 1, e.g. via /register): `notes.user_id` references
-//! `users(id)`. Registered on the machine router (no session/flash/CSRF) —
+//! `users(id)`. Registered on the machine group (no session/flash/CSRF) —
 //! same isolation as /healthz, so numbers reflect the DB path, not the HTML
 //! stack. Postgres comparisons live in best-raw-sqlite, not here.
-use axum::{
-    Router,
-    extract::State,
-    http::StatusCode,
-    response::IntoResponse,
-    routing::get,
-};
+use ntex::http::StatusCode;
+use ntex::web::{self, HttpResponse};
 
-use super::{AppState, json};
+use super::{WorkerState, json};
 use crate::db;
 
 const BENCH_USER_ID: i64 = 1;
 const BENCH_LIMIT: i64 = 10;
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/bench/notes", get(list).post(create))
+pub fn register(cfg: &mut web::ServiceConfig<WorkerState, ()>) {
+    cfg.service(
+        web::resource("/bench/notes")
+            .route(web::get().to_with_state(list))
+            .route(web::post().to_with_state(create)),
+    );
 }
 
-async fn list(State(s): State<AppState>) -> impl IntoResponse {
-    let pool = s.pool.clone();
-    let rows = db::blocking(&pool, move |c| {
-        db::notes::list_page(c, BENCH_USER_ID, BENCH_LIMIT, 0)
-    })
-    .await
-    .unwrap_or_default();
+async fn list(s: &WorkerState, _: ()) -> HttpResponse {
+    let rows = s
+        .read(|c| db::notes::list_page(c, BENCH_USER_ID, BENCH_LIMIT, 0))
+        .unwrap_or_default();
     json(
         StatusCode::OK,
         serde_json::json!({"data": super::notes::items_of(rows)}),
     )
-    .into_response()
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -64,9 +60,11 @@ struct BenchForm {
 }
 
 async fn create(
-    State(s): State<AppState>,
-    axum::Json(f): axum::Json<BenchForm>,
-) -> impl IntoResponse {
+    s: &WorkerState,
+    _: (),
+    body: web::types::Json<BenchForm>,
+) -> HttpResponse {
+    let f = body.into_inner();
     let errs = crate::validate::note(&f.title, &f.body);
     if !errs.is_empty() {
         let msg = crate::validate::get(&errs, "title");
@@ -76,8 +74,10 @@ async fn create(
             msg
         }
         .to_string();
-        return json(StatusCode::UNPROCESSABLE_ENTITY, serde_json::json!({"error": msg}))
-            .into_response();
+        return json(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            serde_json::json!({"error": msg}),
+        );
     }
     let pool = s.pool.clone();
     let (title, body) = (f.title.clone(), f.body.clone());
@@ -86,11 +86,10 @@ async fn create(
     })
     .await;
     match id {
-        Ok(id) => json(StatusCode::CREATED, serde_json::json!({"data": {"id": id}})).into_response(),
+        Ok(id) => json(StatusCode::CREATED, serde_json::json!({"data": {"id": id}})),
         Err(_) => json(
             StatusCode::INTERNAL_SERVER_ERROR,
             serde_json::json!({"error": "bench create failed"}),
-        )
-        .into_response(),
+        ),
     }
 }
